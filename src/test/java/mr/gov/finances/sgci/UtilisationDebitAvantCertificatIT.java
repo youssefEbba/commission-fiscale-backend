@@ -87,7 +87,8 @@ class UtilisationDebitAvantCertificatIT {
         assertThat(corrige.getMotifModificationPresident()).isEqualTo("Ligne 3 hors périmètre");
         assertThat(credit().getSoldeCordon()).isEqualByComparingTo("9400");
         assertThat(credit().getTvaImportationDouane()).isEqualByComparingTo("4750");
-        assertThat(stockDe(u).getMontantRestant()).isEqualByComparingTo("250");
+        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(cert.getId()))
+                .as("plus de stock de TVA déductible").isEmpty();
         assertThat(corrige.getSoldeCordonApres()).isEqualByComparingTo("9400");
 
         // Augmenter est refusé : la part à payer est déjà encaissée.
@@ -102,19 +103,25 @@ class UtilisationDebitAvantCertificatIT {
 
     @Test
     @Transactional
-    void douane_tvaDejaDeduite_neSeReduitPlus() {
+    void tva_apuree_sansDeduction_memeAvecUneAncienneLigneDeStock() {
         preparerCredit();
-        UtilisationDouaniere u = douaneLiquidable(BigDecimal.valueOf(1000), BigDecimal.valueOf(300));
-        service.liquiderDouane(u.getId(), dgtcp);
-        service.transmettreAuPresident(u.getId(), dgtcp);
-        TvaDeductibleStock stock = stockDe(u);
-        stock.setMontantRestant(BigDecimal.valueOf(20));   // déjà déduite d'une TVA intérieure
-        stockRepository.save(stock);
+        // Ligne de stock laissée par l'ancienne méthode : elle n'est plus ni lue ni consommée.
+        stockRepository.save(TvaDeductibleStock.builder().certificatCredit(cert)
+                .source(mr.gov.finances.sgci.domain.enums.TvaDeductibleStockSource.UTILISATION_DOUANE)
+                .montantInitial(BigDecimal.valueOf(500)).montantRestant(BigDecimal.valueOf(500))
+                .dateCreation(Instant.now()).build());
+        UtilisationTVAInterieure u = tvaAu(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE, BigDecimal.valueOf(400));
 
+        UtilisationCreditDto apuree = service.apurerTVAInterieure(u.getId(), null, dgtcp);
+
+        assertThat(apuree.getTvaDeductibleUtilisee()).isEqualByComparingTo("0");
+        assertThat(apuree.getTvaNette()).isEqualByComparingTo("400");
+        assertThat(credit().getSoldeTVA()).isEqualByComparingTo("1600");
+        service.transmettreAuPresident(u.getId(), dgtcp);
         assertThatThrownBy(() -> service.modifierMontantsPresident(u.getId(),
-                ModificationMontantsPresidentRequest.builder().tvaImputee(BigDecimal.valueOf(200))
+                ModificationMontantsPresidentRequest.builder().tvaDeductibleUtilisee(BigDecimal.valueOf(100))
                         .motif("essai").build(), president))
-                .isInstanceOf(ApiException.class).hasMessageContaining("déjà été déduite");
+                .isInstanceOf(ApiException.class).hasMessageContaining("TVA déductible");
     }
 
     @Test
@@ -209,12 +216,6 @@ class UtilisationDebitAvantCertificatIT {
 
     private CertificatCredit credit() {
         return certificatRepository.findById(cert.getId()).orElseThrow();
-    }
-
-    private TvaDeductibleStock stockDe(UtilisationDouaniere u) {
-        return stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(cert.getId()).stream()
-                .filter(s -> s.getUtilisationDouane() != null && u.getId().equals(s.getUtilisationDouane().getId()))
-                .findFirst().orElseThrow();
     }
 
     /** Quittances du Trésor enregistrées, visa DGD posé (total pris en charge et TVA), bulletin annoté. */

@@ -187,20 +187,10 @@ class ImportArchiveLotIT {
         // Utilisations : la douane est liquidée, la TVA intérieure porte son montant de TVA.
         assertThat(utilisationRepository.findByCertificatCreditId(certificatDouanier.getId()))
                 .allSatisfy(u -> assertThat(u.getStatut()).isEqualTo(StatutUtilisation.LIQUIDEE));
-        // Stock de TVA déductible : la TVA de l'importation, rattachée à son utilisation douanière.
-        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatDouanier.getId()))
-                .singleElement().satisfies(st -> {
-                    assertThat(st.getSource()).isEqualTo(mr.gov.finances.sgci.domain.enums.TvaDeductibleStockSource.UTILISATION_DOUANE);
-                    assertThat(st.getUtilisationDouane()).isNotNull();
-                    assertThat(st.getMontantRestant()).isEqualByComparingTo("333819.36");
-                });
-        // Le crédit avec transfert : la TVA transférée est entrée au stock puis déduite par la 1re utilisation.
-        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificat.getId()))
-                .singleElement().satisfies(st -> {
-                    assertThat(st.getSource()).isEqualTo(mr.gov.finances.sgci.domain.enums.TvaDeductibleStockSource.TRANSFERT_CREDIT);
-                    assertThat(st.getMontantInitial()).isEqualByComparingTo("1024880");
-                    assertThat(st.getMontantRestant()).isEqualByComparingTo("0");
-                });
+        // Méthode validée par la Commission : plus de stock de TVA déductible, ni pour l'importation
+        // ni pour le transfert (sa TVA est versée au crédit intérieur).
+        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatDouanier.getId())).isEmpty();
+        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificat.getId())).isEmpty();
         assertThat(utilisationRepository.findByCertificatCreditId(certificat.getId()))
                 .allSatisfy(u -> {
                     assertThat(u).isInstanceOf(UtilisationTVAInterieure.class);
@@ -248,8 +238,8 @@ class ImportArchiveLotIT {
         assertThat(utilisationRepository.findByCertificatCreditId(certificatId))
                 .hasSize(1)
                 .allSatisfy(u -> assertThat(u.getStatut()).isEqualTo(StatutUtilisation.LIQUIDEE));
-        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatId))
-                .singleElement().satisfies(st -> assertThat(st.getMontantRestant()).isEqualByComparingTo("333819.36"));
+        // Plus de stock de TVA déductible : la TVA de l'importation reste dans d′ (928 852,94).
+        assertThat(stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatId)).isEmpty();
     }
 
     @Test
@@ -368,11 +358,11 @@ class ImportArchiveLotIT {
                 // Le solde douanier se répartit entre droits (cordon) et TVA d'importation restante (d′).
                 assertThat(cert.getSoldeCordon()).as(c.getNumeroCredit()).isEqualByComparingTo(droits.max(java.math.BigDecimal.ZERO));
                 assertThat(cert.getTvaImportationDouane()).as(c.getNumeroCredit()).isEqualByComparingTo(tvaImport.max(java.math.BigDecimal.ZERO));
-                // Invariant du rejeu : solde TVA + stock restant = h + entrées au stock − utilisations intérieures + paiements.
-                java.math.BigDecimal stockRestant = stockRepository.findByCertificatCreditIdOrderByDateCreationAsc(cert.getId()).stream()
-                        .map(st -> st.getMontantRestant()).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
-                assertThat(cert.getSoldeTVA().add(stockRestant)).as(c.getNumeroCredit() + " (TVA)")
-                        .isEqualByComparingTo(releve.getCreditInterieur().add(releve.getStockTvaEntrees())
+                // Contrôle de l'ancienne application : solde TVA = h + TVA transférée − utilisations intérieures + paiements.
+                java.math.BigDecimal tvaTransferee = releve.getTransfertSortantTva() != null ? releve.getTransfertSortantTva()
+                        : (releve.getTransfertCredit() != null ? releve.getTransfertCredit() : java.math.BigDecimal.ZERO);
+                assertThat(cert.getSoldeTVA()).as(c.getNumeroCredit() + " (TVA)")
+                        .isEqualByComparingTo(releve.getCreditInterieur().add(tvaTransferee)
                                 .subtract(releve.getTotalUtilisationsInterieur()).add(releve.getPaiementEntrepriseTotal()));
                 assertThat(cert.getSoldeTVA()).as(c.getNumeroCredit())
                         .isEqualByComparingTo(c.getSoldeInterieurCalcule().max(java.math.BigDecimal.ZERO));

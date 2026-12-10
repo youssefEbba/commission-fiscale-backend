@@ -1,5 +1,6 @@
 package mr.gov.finances.sgci.service.archive;
 
+import mr.gov.finances.sgci.service.utilisation.ImputationTvaInterieure;
 import mr.gov.finances.sgci.web.dto.archive.LigneTaxeArchiveDto;
 import mr.gov.finances.sgci.web.dto.archive.ReleveArchiveDto;
 import mr.gov.finances.sgci.web.dto.archive.StockTvaArchiveDto;
@@ -331,16 +332,16 @@ public class ReleveArchiveParser {
     }
 
     /**
-     * Rejeu du relevé selon les règles de l'application (stock de TVA déductible).
+     * Rejeu du relevé selon la méthode de l'ancienne application, validée par la Commission.
      *
-     * <p>Par date, à date égale dans l'ordre du fichier : la TVA de chaque importation entre dans le
-     * stock ; le transfert — non daté par l'export — y verse la TVA d'importation transférée juste
-     * après la dernière importation ; chaque utilisation intérieure (montant = TVA collectée) déduit
-     * tout le stock disponible en FIFO, impute le net sur le solde TVA (le dépassement est payé par
-     * l'entreprise) ou, s'il est négatif, le reporte à nouveau sur ce solde. Le solde TVA part du
-     * crédit intérieur h, sans le transfert, qui passe par le stock.
+     * <p>Par date, à date égale dans l'ordre du fichier. Le solde TVA part du crédit intérieur h (la
+     * TVA nette à payer). Le transfert, que l'export ne date pas, verse la TVA d'importation transférée
+     * au crédit intérieur juste après la dernière importation. Chaque utilisation intérieure (montant =
+     * TVA collectée) est retirée telle quelle du solde ; si le solde ne suffit pas, l'entreprise paie
+     * le reste ({@link ImputationTvaInterieure}). Aucune TVA déductible n'est mise en réserve ni
+     * soustraite : le résultat est la « règle du fichier » de l'ancienne application.
      */
-    private void rejouerTvaInterieure(ReleveArchiveDto dto) {
+    public void rejouerTvaInterieure(ReleveArchiveDto dto) {
         List<UtilisationArchiveDto> utils = dto.getUtilisations();
         List<Integer> ordre = new ArrayList<>();
         for (int i = 0; i < utils.size(); i++) {
@@ -358,72 +359,38 @@ public class ReleveArchiveParser {
             }
         }
 
-        List<StockTvaArchiveDto> stock = new ArrayList<>();
         BigDecimal solde = dto.getCreditInterieur() != null ? dto.getCreditInterieur() : BigDecimal.ZERO;
-        BigDecimal entrees = BigDecimal.ZERO;
-        BigDecimal deduit = BigDecimal.ZERO;
         BigDecimal paiements = BigDecimal.ZERO;
-        BigDecimal reports = BigDecimal.ZERO;
-
         if (derniereImportation < 0 && tvaTransferee.signum() > 0) {
-            stock.add(new StockTvaArchiveDto("TRANSFERT_CREDIT", null, null, tvaTransferee, tvaTransferee));
-            entrees = entrees.add(tvaTransferee);
+            solde = solde.add(tvaTransferee);
         }
         for (int k = 0; k < ordre.size(); k++) {
-            int i = ordre.get(k);
-            UtilisationArchiveDto u = utils.get(i);
+            UtilisationArchiveDto u = utils.get(ordre.get(k));
             if (u.isDouaniere()) {
-                BigDecimal tva = u.getLignesTaxe().stream()
-                        .filter(l -> "TVA".equals(l.getCodeTaxe()) && "AU_CI".equals(l.getAffectation()))
-                        .map(LigneTaxeArchiveDto::getValeur)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
-                if (tva.signum() > 0) {
-                    stock.add(new StockTvaArchiveDto("UTILISATION_DOUANE", i, u.getDate(), tva, tva));
-                    entrees = entrees.add(tva);
-                }
                 if (k == derniereImportation && tvaTransferee.signum() > 0) {
-                    stock.add(new StockTvaArchiveDto("TRANSFERT_CREDIT", null, u.getDate(), tvaTransferee, tvaTransferee));
-                    entrees = entrees.add(tvaTransferee);
+                    solde = solde.add(tvaTransferee);
                 }
                 continue;
             }
             BigDecimal collectee = u.getMontant() != null ? u.getMontant() : BigDecimal.ZERO;
-            BigDecimal deduction = BigDecimal.ZERO;
-            for (StockTvaArchiveDto s : stock) {   // FIFO : tout le stock disponible est déduit
-                deduction = deduction.add(s.getMontantRestant());
-                s.setMontantRestant(BigDecimal.ZERO);
-            }
-            BigDecimal net = collectee.subtract(deduction);
-            BigDecimal creditUtilise = BigDecimal.ZERO;
-            BigDecimal paiement = BigDecimal.ZERO;
-            BigDecimal report = BigDecimal.ZERO;
-            BigDecimal avant = solde;
-            if (net.signum() > 0) {
-                creditUtilise = net.min(solde);
-                paiement = net.subtract(creditUtilise);
-                solde = solde.subtract(creditUtilise);
-            } else if (net.signum() < 0) {
-                report = net.negate();
-                solde = solde.add(report);
-            }
-            u.setTvaDeductibleUtilisee(deduction);
-            u.setTvaNette(net);
-            u.setCreditInterieurUtilise(creditUtilise);
-            u.setPaiementEntreprise(paiement);
-            u.setReportANouveau(report);
-            u.setSoldeTvaAvant(avant);
-            u.setSoldeTvaApres(solde);
-            deduit = deduit.add(deduction);
-            paiements = paiements.add(paiement);
-            reports = reports.add(report);
+            ImputationTvaInterieure imputation = ImputationTvaInterieure.imputer(solde, collectee);
+            u.setTvaDeductibleUtilisee(BigDecimal.ZERO);
+            u.setTvaNette(imputation.tvaNette());
+            u.setCreditInterieurUtilise(imputation.creditUtilise());
+            u.setPaiementEntreprise(imputation.paiementEntreprise());
+            u.setReportANouveau(BigDecimal.ZERO);
+            u.setSoldeTvaAvant(solde);
+            u.setSoldeTvaApres(imputation.soldeApres());
+            solde = imputation.soldeApres();
+            paiements = paiements.add(imputation.paiementEntreprise());
         }
 
-        dto.setStockTva(stock);
-        dto.setStockTvaEntrees(entrees);
-        dto.setStockTvaDeduit(deduit);
-        dto.setStockTvaRestant(entrees.subtract(deduit));
+        dto.setStockTva(new ArrayList<>());
+        dto.setStockTvaEntrees(BigDecimal.ZERO);
+        dto.setStockTvaDeduit(BigDecimal.ZERO);
+        dto.setStockTvaRestant(BigDecimal.ZERO);
         dto.setPaiementEntrepriseTotal(paiements);
-        dto.setReportsTotal(reports);
+        dto.setReportsTotal(BigDecimal.ZERO);
         dto.setSoldeInterieurCalcule(solde);
     }
 

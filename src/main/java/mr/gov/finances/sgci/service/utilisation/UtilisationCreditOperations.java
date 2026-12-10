@@ -854,36 +854,15 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Certificat manquant");
         }
 
-        // Calcul FIFO du stock disponible
-        BigDecimal tvaDeductibleDispo = tvaStockRepository
-                .findByCertificatCreditIdOrderByDateCreationAsc(certificat.getId())
-                .stream()
-                .map(s -> s.getMontantRestant() != null ? s.getMontantRestant() : BigDecimal.ZERO)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        // Si non fourni: consommer tout le stock disponible (règle FIFO intégrale)
-        BigDecimal tvaDeductible;
-        if (request == null || request.getTvaDeductibleUtilisee() == null) {
-            tvaDeductible = tvaDeductibleDispo;
-        } else {
-            tvaDeductible = request.getTvaDeductibleUtilisee();
-            if (tvaDeductible.compareTo(BigDecimal.ZERO) < 0) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "tvaDeductibleUtilisee doit être >= 0");
-            }
-            if (tvaDeductible.compareTo(tvaDeductibleDispo) > 0) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                        "TVA déductible insuffisante : disponible " + MontantsTexte.mru(tvaDeductibleDispo)
-                        + ", demandée " + MontantsTexte.mru(tvaDeductible));
-            }
-        }
-
+        // Méthode de l'ancienne application, validée par la Commission : toute TVA intérieure, de
+        // décompte ou d'achat local, est retirée directement du crédit intérieur (TVA nette à
+        // payer). Plus aucune TVA déductible n'est soustraite : la TVA payée en douane a déjà été
+        // retirée du solde de TVA du cordon. Une TVA déductible envoyée par la requête est ignorée.
         BigDecimal soldeAvant = certificat.getSoldeTVA() != null ? certificat.getSoldeTVA() : BigDecimal.ZERO;
 
-        consumeTvaDeductible(certificat.getId(), tvaDeductible);
-
         t.setSoldeTVAAvant(soldeAvant);
-        ImputationTva imputation = imputerTva(soldeAvant, tvaCollectee, tvaDeductible);
-        appliquerImputationTva(t, tvaDeductible, imputation);
+        ImputationTva imputation = imputerTva(soldeAvant, tvaCollectee);
+        appliquerImputationTva(t, imputation);
 
         certificat.setSoldeTVA(imputation.soldeApres());
         certificatRepository.save(certificat);
@@ -909,27 +888,17 @@ public class UtilisationCreditOperations {
     }
 
     /**
-     * La règle de l'apurement, seule source du calcul : TVA nette = collectée − déductible ; nette
-     * positive, imputée sur le solde et le reste payé par l'entreprise ; négative, reportée à nouveau.
+     * La règle de l'apurement, seule source du calcul : la TVA est retirée telle quelle du crédit
+     * intérieur ; si le solde ne suffit pas, il est utilisé jusqu'à zéro et l'entreprise paie le
+     * reste. Voir {@link ImputationTvaInterieure}.
      */
-    private static ImputationTva imputerTva(BigDecimal soldeAvant, BigDecimal tvaCollectee, BigDecimal tvaDeductible) {
-        BigDecimal tvaNette = tvaCollectee.subtract(tvaDeductible);
-        int cmp = tvaNette.compareTo(BigDecimal.ZERO);
-        if (cmp == 0) {
-            return new ImputationTva(tvaNette, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, soldeAvant);
-        }
-        if (cmp > 0) {
-            if (soldeAvant.compareTo(tvaNette) >= 0) {
-                return new ImputationTva(tvaNette, tvaNette, BigDecimal.ZERO, BigDecimal.ZERO, soldeAvant.subtract(tvaNette));
-            }
-            return new ImputationTva(tvaNette, soldeAvant, tvaNette.subtract(soldeAvant), BigDecimal.ZERO, BigDecimal.ZERO);
-        }
-        BigDecimal report = tvaNette.abs();
-        return new ImputationTva(tvaNette, BigDecimal.ZERO, BigDecimal.ZERO, report, soldeAvant.add(report));
+    private static ImputationTva imputerTva(BigDecimal soldeAvant, BigDecimal tvaCollectee) {
+        ImputationTvaInterieure i = ImputationTvaInterieure.imputer(soldeAvant, tvaCollectee);
+        return new ImputationTva(i.tvaNette(), i.creditUtilise(), i.paiementEntreprise(), BigDecimal.ZERO, i.soldeApres());
     }
 
-    private static void appliquerImputationTva(UtilisationTVAInterieure t, BigDecimal tvaDeductible, ImputationTva i) {
-        t.setTvaDeductibleUtilisee(tvaDeductible);
+    private static void appliquerImputationTva(UtilisationTVAInterieure t, ImputationTva i) {
+        t.setTvaDeductibleUtilisee(BigDecimal.ZERO);
         t.setTvaNette(i.tvaNette());
         t.setCreditInterieurUtilise(i.creditUtilise());
         t.setPaiementEntreprise(i.paiementEntreprise());
@@ -942,9 +911,8 @@ public class UtilisationCreditOperations {
      *
      * <p>Le crédit est déjà débité : chaque écart est rendu au crédit (ou repris) pour que les soldes
      * restent justes. En douane, le Président ne peut que réduire le montant imputé — la part à payer
-     * a déjà été encaissée par le Trésor, le chèque reste tel quel. En TVA intérieure, la TVA
-     * collectée et la TVA déductible se corrigent librement, dans la limite du stock disponible ; le
-     * résultat est recalculé par la règle de l'apurement.
+     * a déjà été encaissée par le Trésor, le chèque reste tel quel. En TVA intérieure, le montant de
+     * TVA se corrige librement et le résultat est recalculé par la règle de l'apurement.
      *
      * <p>Le montant imputé d'origine est conservé ({@code montantImputeAvantModification}) pour la
      * mention du certificat. L'ADMIN_SI peut se substituer au Président.
@@ -1018,18 +986,7 @@ public class UtilisationCreditOperations {
         BigDecimal droitsRendus = droits.subtract(nouveauxDroits);
         BigDecimal tvaRendue = tva.subtract(nouvelleTva);
         if (tvaRendue.signum() > 0) {
-            mr.gov.finances.sgci.domain.entity.TvaDeductibleStock stock = tvaStockRepository
-                    .findByCertificatCreditIdOrderByDateCreationAsc(certificat.getId()).stream()
-                    .filter(s -> s.getUtilisationDouane() != null && d.getId().equals(s.getUtilisationDouane().getId()))
-                    .findFirst().orElse(null);
-            if (stock == null || nz(stock.getMontantRestant()).compareTo(tvaRendue) < 0) {
-                throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
-                        "La TVA de cette liquidation a déjà été déduite d'une TVA intérieure : elle ne peut plus être "
-                                + "réduite de " + MontantsTexte.mru(tvaRendue));
-            }
-            stock.setMontantInitial(nz(stock.getMontantInitial()).subtract(tvaRendue));
-            stock.setMontantRestant(stock.getMontantRestant().subtract(tvaRendue));
-            tvaStockRepository.save(stock);
+            // La TVA rendue revient au solde de TVA du cordon, d'où la liquidation l'avait retirée.
             certificat.setTvaImportationDouane(nz(certificat.getTvaImportationDouane()).add(tvaRendue));
         }
         if (droitsRendus.signum() > 0) {
@@ -1047,102 +1004,49 @@ public class UtilisationCreditOperations {
         return total;
     }
 
-    /** TVA intérieure : recalcul par la règle de l'apurement, stock et solde ajustés de l'écart. */
+    /**
+     * TVA intérieure : la TVA corrigée est réimputée par la règle de l'apurement, depuis le solde
+     * d'avant cette utilisation ; le crédit est ajusté de l'écart. Il n'y a plus de TVA déductible
+     * à corriger : une valeur non nulle est refusée.
+     */
     private BigDecimal corrigerTvaInterieure(UtilisationTVAInterieure t, CertificatCredit certificat,
                                              ModificationMontantsPresidentRequest r,
                                              Map<String, Object> avant, Map<String, Object> apres) {
-        BigDecimal collectee = nz(t.getMontantTVA());
-        BigDecimal deductible = nz(t.getTvaDeductibleUtilisee());
-        BigDecimal nouvelleCollectee = r.getMontantTVA() != null ? r.getMontantTVA() : collectee;
-        BigDecimal nouvelleDeductible = r.getTvaDeductibleUtilisee() != null ? r.getTvaDeductibleUtilisee() : deductible;
-        if (nouvelleCollectee.signum() < 0 || nouvelleDeductible.signum() < 0) {
-            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Les montants ne peuvent pas être négatifs");
+        if (r.getTvaDeductibleUtilisee() != null && r.getTvaDeductibleUtilisee().signum() != 0) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "La TVA intérieure est retirée directement du crédit intérieur : aucune TVA déductible "
+                            + "n'est plus soustraite. Corrigez seulement le montant de TVA.");
         }
-        BigDecimal ecartDeductible = nouvelleDeductible.subtract(deductible);
-        if (ecartDeductible.signum() > 0) {
-            BigDecimal dispo = tvaStockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificat.getId()).stream()
-                    .map(s -> nz(s.getMontantRestant())).reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (ecartDeductible.compareTo(dispo) > 0) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                        "TVA déductible insuffisante : disponible " + MontantsTexte.mru(dispo)
-                                + ", supplément demandé " + MontantsTexte.mru(ecartDeductible));
-            }
+        BigDecimal collectee = nz(t.getMontantTVA());
+        BigDecimal nouvelleCollectee = r.getMontantTVA() != null ? r.getMontantTVA() : collectee;
+        if (nouvelleCollectee.signum() < 0) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Les montants ne peuvent pas être négatifs");
         }
         BigDecimal soldeAvant = nz(t.getSoldeTVAAvant());
         BigDecimal ancienSoldeApres = nz(t.getSoldeTVAApres());
-        ImputationTva imputation = imputerTva(soldeAvant, nouvelleCollectee, nouvelleDeductible);
+        ImputationTva imputation = imputerTva(soldeAvant, nouvelleCollectee);
         BigDecimal nouveauSoldeCredit = nz(certificat.getSoldeTVA()).add(imputation.soldeApres()).subtract(ancienSoldeApres);
         if (nouveauSoldeCredit.signum() < 0) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Solde TVA du crédit insuffisant pour cette correction (il deviendrait "
                             + MontantsTexte.mru(nouveauSoldeCredit) + ")");
         }
-        if (ecartDeductible.signum() > 0) {
-            consumeTvaDeductible(certificat.getId(), ecartDeductible);
-        } else if (ecartDeductible.signum() < 0) {
-            restituerTvaDeductible(certificat.getId(), ecartDeductible.negate());
-        }
         BigDecimal imputeAvant = nz(t.getCreditInterieurUtilise());
         avant.put("montantTVA", collectee);
-        avant.put("tvaDeductibleUtilisee", deductible);
         avant.put("creditInterieurUtilise", imputeAvant);
         apres.put("montantTVA", nouvelleCollectee);
-        apres.put("tvaDeductibleUtilisee", nouvelleDeductible);
         apres.put("creditInterieurUtilise", imputation.creditUtilise());
         if (t.getMontant() != null && t.getMontant().compareTo(collectee) == 0) {
             t.setMontant(nouvelleCollectee);
         }
         t.setMontantTVA(nouvelleCollectee);
-        appliquerImputationTva(t, nouvelleDeductible, imputation);
+        appliquerImputationTva(t, imputation);
         certificat.setSoldeTVA(nouveauSoldeCredit);
         return imputeAvant;
     }
 
-    /** Rend de la TVA déductible au stock, aux lignes consommées en dernier d'abord. */
-    private void restituerTvaDeductible(Long certificatCreditId, BigDecimal montant) {
-        BigDecimal reste = montant;
-        List<mr.gov.finances.sgci.domain.entity.TvaDeductibleStock> stocks =
-                new java.util.ArrayList<>(tvaStockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatCreditId));
-        java.util.Collections.reverse(stocks);
-        for (mr.gov.finances.sgci.domain.entity.TvaDeductibleStock s : stocks) {
-            if (reste.signum() <= 0) {
-                break;
-            }
-            BigDecimal consomme = nz(s.getMontantInitial()).subtract(nz(s.getMontantRestant()));
-            if (consomme.signum() <= 0) {
-                continue;
-            }
-            BigDecimal rendu = consomme.min(reste);
-            s.setMontantRestant(nz(s.getMontantRestant()).add(rendu));
-            reste = reste.subtract(rendu);
-            tvaStockRepository.save(s);
-        }
-    }
-
     private static BigDecimal nz(BigDecimal v) {
         return v != null ? v : BigDecimal.ZERO;
-    }
-
-    private void consumeTvaDeductible(Long certificatCreditId, BigDecimal amount) {
-        BigDecimal remaining = amount;
-        List<mr.gov.finances.sgci.domain.entity.TvaDeductibleStock> stocks = tvaStockRepository.findByCertificatCreditIdOrderByDateCreationAsc(certificatCreditId);
-        for (mr.gov.finances.sgci.domain.entity.TvaDeductibleStock s : stocks) {
-            if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
-                break;
-            }
-            BigDecimal rest = s.getMontantRestant() != null ? s.getMontantRestant() : BigDecimal.ZERO;
-            if (rest.compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
-            }
-            BigDecimal take = rest.min(remaining);
-            s.setMontantRestant(rest.subtract(take));
-            remaining = remaining.subtract(take);
-            tvaStockRepository.save(s);
-        }
-        if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                    "Consommation TVA déductible impossible (reste=" + remaining + ")");
-        }
     }
 
     private void assertRequiredDocumentsPresent(UtilisationCredit utilisation) {
@@ -1907,18 +1811,8 @@ public class UtilisationCreditOperations {
         d.setStatut(StatutUtilisation.LIQUIDEE);
         d.setDateLiquidation(Instant.now());
         d.setEmissionCertificatRequise(Boolean.TRUE);
-
-        // ── Alimenter le stock TVA déductible ───────────────────────────────
-        if (tvaAuCI.compareTo(BigDecimal.ZERO) > 0) {
-            tvaStockRepository.save(mr.gov.finances.sgci.domain.entity.TvaDeductibleStock.builder()
-                    .certificatCredit(d.getCertificatCredit())
-                    .utilisationDouane(d)
-                    .source(TvaDeductibleStockSource.UTILISATION_DOUANE)
-                    .montantInitial(tvaAuCI)
-                    .montantRestant(tvaAuCI)
-                    .dateCreation(Instant.now())
-                    .build());
-        }
+        // Méthode validée par la Commission : la TVA payée en douane est seulement retirée du solde
+        // de TVA du cordon. Elle n'est plus mise en réserve pour être déduite d'une TVA intérieure.
 
         entity = repository.save(d);
         UtilisationCreditDto result = toDto(entity);

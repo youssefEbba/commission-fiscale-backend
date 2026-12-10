@@ -15,13 +15,11 @@ import mr.gov.finances.sgci.domain.enums.StatutCertificat;
 import mr.gov.finances.sgci.domain.enums.RejetTempStatus;
 import mr.gov.finances.sgci.domain.enums.StatutTransfert;
 import mr.gov.finances.sgci.domain.enums.StatutUtilisation;
-import mr.gov.finances.sgci.domain.enums.TvaDeductibleStockSource;
 import mr.gov.finances.sgci.domain.enums.TypeUtilisation;
 import mr.gov.finances.sgci.domain.enums.WorkflowEventCode;
 import mr.gov.finances.sgci.repository.CertificatCreditRepository;
 import mr.gov.finances.sgci.repository.DecisionTransfertCreditRepository;
 import mr.gov.finances.sgci.repository.TransfertCreditRepository;
-import mr.gov.finances.sgci.repository.TvaDeductibleStockRepository;
 import mr.gov.finances.sgci.repository.UtilisationCreditRepository;
 import mr.gov.finances.sgci.repository.UtilisateurRepository;
 import mr.gov.finances.sgci.workflow.UtilisationCreditWorkflow;
@@ -57,7 +55,6 @@ public class TransfertCreditService {
     private final UtilisationCreditRepository utilisationCreditRepository;
     private final UtilisationCreditWorkflow utilisationCreditWorkflow;
     private final DecisionTransfertCreditRepository decisionTransfertCreditRepository;
-    private final TvaDeductibleStockRepository tvaDeductibleStockRepository;
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
 
     @Transactional(readOnly = true)
@@ -287,6 +284,26 @@ public class TransfertCreditService {
         return result;
     }
 
+    /**
+     * Écriture du transfert selon la méthode de l'ancienne application, validée par la Commission
+     * fiscale : le reste de la TVA du cordon (TVA déductible) est versé au crédit intérieur ; les
+     * soldes des autres taxes douanières ne sont pas transférés et le crédit extérieur tombe à zéro.
+     *
+     * @return la TVA versée au crédit intérieur
+     */
+    static BigDecimal verserResteTvaAuCreditInterieur(CertificatCredit source) {
+        BigDecimal dReste = source.getTvaImportationDouane() != null ? source.getTvaImportationDouane() : BigDecimal.ZERO;
+        if (dReste.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.SOLDE_INSUFFISANT,
+                    "Transfert impossible : le quota de TVA à l'importation est épuisé, il n'y a rien à transférer.");
+        }
+        BigDecimal soldeInterieur = source.getSoldeTVA() != null ? source.getSoldeTVA() : BigDecimal.ZERO;
+        source.setTvaImportationDouane(BigDecimal.ZERO);
+        source.setSoldeCordon(BigDecimal.ZERO);
+        source.setSoldeTVA(soldeInterieur.add(dReste));
+        return dReste;
+    }
+
     @Transactional
     public TransfertCreditDto validateByDgtcp(Long id, AuthenticatedUser user) {
         if (user == null || user.getRole() == null) {
@@ -338,30 +355,16 @@ public class TransfertCreditService {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le certificat source doit être OUVERT");
         }
 
-        // Le restant du quota TVA importation douane (cordon) est transféré vers le stock TVA déductible.
-        // Ce stock sera ensuite consommé (FIFO) lors des apurements TVA intérieure de l'entreprise.
-        BigDecimal dReste = source.getTvaImportationDouane() != null ? source.getTvaImportationDouane() : BigDecimal.ZERO;
-
-        source.setTvaImportationDouane(BigDecimal.ZERO);
+        BigDecimal droitsNonTransferes = source.getSoldeCordon() != null ? source.getSoldeCordon() : BigDecimal.ZERO;
+        BigDecimal soldeInterieurAvant = source.getSoldeTVA() != null ? source.getSoldeTVA() : BigDecimal.ZERO;
+        BigDecimal dReste = verserResteTvaAuCreditInterieur(source);
         certificatRepository.save(source);
-
-        if (dReste.compareTo(BigDecimal.ZERO) > 0) {
-            tvaDeductibleStockRepository.save(
-                    mr.gov.finances.sgci.domain.entity.TvaDeductibleStock.builder()
-                            .certificatCredit(source)
-                            .utilisationDouane(null)
-                            .source(TvaDeductibleStockSource.TRANSFERT_CREDIT)
-                            .montantInitial(dReste)
-                            .montantRestant(dReste)
-                            .dateCreation(Instant.now())
-                            .build()
-            );
-        }
-
-        if (dReste.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.SOLDE_INSUFFISANT,
-                    "Transfert impossible : le quota de TVA à l'importation est épuisé, il n'y a rien à transférer.");
-        }
+        auditService.log(AuditAction.UPDATE, "CertificatCredit", String.valueOf(source.getId()), Map.of(
+                "action", "transfert_credit",
+                "tvaVerseeAuCreditInterieur", dReste,
+                "droitsNonTransferes", droitsNonTransferes,
+                "soldeInterieurAvant", soldeInterieurAvant,
+                "soldeInterieurApres", source.getSoldeTVA()));
 
         // Visa du Président tracé comme les trois précédents, avant l'écriture qu'il autorise.
         decisionTransfertCreditService.enregistrerVisa(transfert, Role.PRESIDENT, user);
