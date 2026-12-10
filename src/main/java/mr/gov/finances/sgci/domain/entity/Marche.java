@@ -70,6 +70,13 @@ public class Marche {
     @Column(name = "montant_ttc", precision = 18, scale = 2)
     private BigDecimal montantContratTtc;
 
+    /**
+     * Montant du crédit d'impôt du contrat, facultatif : montant HT + crédit d'impôt = montant TTC
+     * (demande de l'équipe de test, décembre 2026).
+     */
+    @Column(name = "montant_credit_impot", precision = 18, scale = 2)
+    private BigDecimal montantCreditImpot;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private StatutMarche statut;

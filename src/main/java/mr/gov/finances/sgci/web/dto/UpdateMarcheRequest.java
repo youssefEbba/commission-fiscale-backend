@@ -42,6 +42,9 @@ public class UpdateMarcheRequest {
      */
     private BigDecimal montantContratTtc;
 
+    /** Montant du crédit d'impôt, facultatif : HT + crédit d'impôt = TTC (le serveur complète le manquant). */
+    private BigDecimal montantCreditImpot;
+
     /** Durée d'exécution en texte libre ; absente, la durée enregistrée est gardée. */
     private String dureeExecution;
 
