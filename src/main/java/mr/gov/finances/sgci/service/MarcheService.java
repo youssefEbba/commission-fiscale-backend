@@ -492,6 +492,7 @@ public class MarcheService {
                 .dateSignature(request.getDateSignature())
                 .montantContratHt(request.getMontantContratHt())
                 .montantContratTtc(request.getMontantContratTtc())
+                .montantCreditImpot(request.getMontantCreditImpot())
                 .dureeExecution(request.getDureeExecution())
                 .statut(request.getStatut())
                 .typeMarche(request.getTypeMarche())
@@ -499,6 +500,7 @@ public class MarcheService {
                 .autoriteContractante(porteuse)
                 .demandeCorrection(demande)
                 .build();
+        MontantsContrat.completerEtVerifier(marche);
         marche.getConventions().addAll(conventions);
 
         if (user.getRole() == Role.AUTORITE_UPM || user.getRole() == Role.AUTORITE_UEP) {
@@ -542,6 +544,8 @@ public class MarcheService {
         marche.setDateSignature(request.getDateSignature());
         marche.setMontantContratHt(request.getMontantContratHt());
         marche.setMontantContratTtc(request.getMontantContratTtc());
+        marche.setMontantCreditImpot(request.getMontantCreditImpot());
+        MontantsContrat.completerEtVerifier(marche);
         marche.setStatut(request.getStatut());
         // Comme pour l'intitulé : on accepte de renseigner un type absent, jamais d'effacer celui
         // qui est déjà posé. Une modification partielle ne doit pas vider un champ qu'elle ignore.
@@ -633,6 +637,7 @@ public class MarcheService {
                 .dateSignature(marche.getDateSignature())
                 .montantContratHt(marche.getMontantContratHt())
                 .montantContratTtc(marche.getMontantContratTtc())
+                .montantCreditImpot(marche.getMontantCreditImpot())
                 .dureeExecution(marche.getDureeExecution())
                 .statut(marche.getStatut())
                 .typeMarche(marche.getTypeMarche())

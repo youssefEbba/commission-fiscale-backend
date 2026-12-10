@@ -355,6 +355,7 @@ public class CertificatCreditService {
                 .dateSignature(marche.getDateSignature())
                 .montantContratHt(marche.getMontantContratHt())
                 .montantContratTtc(marche.getMontantContratTtc())
+                .montantCreditImpot(marche.getMontantCreditImpot())
                 .statut(marche.getStatut())
                 .build();
     }

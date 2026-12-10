@@ -115,7 +115,7 @@ class MontantsCorrectionVisaIT {
                 new BigDecimal("900"), new BigDecimal("450"), dgd);
 
         assertThatThrownBy(() -> service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null,
-                new BigDecimal("1"), new BigDecimal("1"), dgtcp))
+                new BigDecimal("1"), new BigDecimal("1"), dgi))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("direction qui dépose l'offre corrigée");
         assertThat(demandeRepository.findById(d.getId()).orElseThrow().getCreditExterieur())
@@ -203,6 +203,40 @@ class MontantsCorrectionVisaIT {
                 .filter(x -> x.getRole() == Role.DGD).findFirst().orElseThrow();
         assertThat(visa.getVisaParAdmin()).isTrue();
         assertThat(visa.getCreditExterieurRetenu()).isEqualByComparingTo("950");
+    }
+
+    // ── le Trésor vise en dernier, avant le Président ──────────────────────────────────────────
+
+    @Test
+    @Transactional
+    void leTresorViseApresTousLesAutresMembres() throws Exception {
+        DemandeCorrection d = demande("1000", "500", "OFFRE_FISCALE_CORRIGEE");
+        service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null,
+                new BigDecimal("1000"), new BigDecimal("500"), dgd);
+        List<Role> autres = service.visaStatuts(d.getId()).stream()
+                .filter(VisaCorrectionStatutDto::isRequis)
+                .map(VisaCorrectionStatutDto::getRole)
+                .filter(r -> r != Role.DGD && r != Role.DGTCP && r != Role.PRESIDENT)
+                .toList();
+        assertThat(autres).as("au moins un autre membre concerné").isNotEmpty();
+
+        assertThatThrownBy(() -> service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null, dgtcp))
+                .isInstanceOf(ApiException.class).hasMessageContaining("Trésor vise en dernier");
+        assertThat(service.visaStatuts(d.getId())).filteredOn(v -> v.getRole() == Role.DGTCP).singleElement()
+                .satisfies(v -> {
+                    assertThat(v.isVisableParAdmin()).isFalse();
+                    assertThat(v.getMotifBlocage()).contains("Trésor vise en dernier");
+                });
+        assertThatThrownBy(() -> service.adminVisaPourRole(d.getId(), Role.DGTCP, "Agent absent", null, admin))
+                .as("même règle pour le visa de substitution").isInstanceOf(ApiException.class)
+                .hasMessageContaining("Trésor vise en dernier");
+
+        for (Role r : autres) {
+            service.adminVisaPourRole(d.getId(), r, "Agent absent", null, admin);
+        }
+        service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null, dgtcp);
+        assertThat(decisionRepository.existsByDemandeCorrectionIdAndRoleAndDecision(
+                d.getId(), Role.DGTCP, DecisionCorrectionType.VISA)).isTrue();
     }
 
     // ── fixtures ───────────────────────────────────────────────────────────────────────────────

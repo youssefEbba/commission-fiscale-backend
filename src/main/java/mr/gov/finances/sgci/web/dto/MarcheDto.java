@@ -36,6 +36,8 @@ public class MarcheDto {
     private BigDecimal montantContratHt;
     /** Montant TTC, facultatif ; distinct du HT (anomalie A41). */
     private BigDecimal montantContratTtc;
+    /** Montant du crédit d'impôt : HT + crédit d'impôt = TTC. */
+    private BigDecimal montantCreditImpot;
     /** Durée d'exécution en texte libre (« 07 MOIS »), facultative. */
     private String dureeExecution;
     private StatutMarche statut;

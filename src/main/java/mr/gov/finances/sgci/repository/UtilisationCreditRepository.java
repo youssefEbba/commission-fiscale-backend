@@ -22,6 +22,10 @@ public interface UtilisationCreditRepository extends JpaRepository<UtilisationCr
     /** Utilisations reprises de l'archive de l'ancienne application. */
     List<UtilisationCredit> findByOrigineArchiveLibelleIsNotNull();
 
+    /** Crédits dont une TVA intérieure a été apurée avec une TVA déductible (méthode abandonnée). */
+    @Query("select distinct u.certificatCredit.id from UtilisationTVAInterieure u where u.tvaDeductibleUtilisee > 0")
+    List<Long> findCertificatIdsAvecTvaDeductibleUtilisee();
+
     long countByCertificatCreditIdAndStatutNotIn(Long certificatCreditId, Collection<StatutUtilisation> statuts);
 
     List<UtilisationCredit> findByEntrepriseId(Long entrepriseId);

@@ -7,11 +7,9 @@ import mr.gov.finances.sgci.domain.entity.LigneBulletinLiquidation;
 import mr.gov.finances.sgci.domain.enums.AffectationTaxe;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
 import mr.gov.finances.sgci.domain.enums.StatutTransfert;
-import mr.gov.finances.sgci.domain.enums.TvaDeductibleStockSource;
 import mr.gov.finances.sgci.domain.enums.TypeUtilisation;
 import mr.gov.finances.sgci.repository.ClotureCreditRepository;
 import mr.gov.finances.sgci.repository.TransfertCreditRepository;
-import mr.gov.finances.sgci.repository.TvaDeductibleStockRepository;
 import mr.gov.finances.sgci.web.dto.CertificatUtilisationEligibilityDto;
 import mr.gov.finances.sgci.web.dto.CreateUtilisationCreditRequest;
 import mr.gov.finances.sgci.web.exception.ApiErrorCode;
@@ -34,7 +32,6 @@ public class UtilisationCreditEligibilityHelper {
 
     private final ClotureCreditRepository clotureCreditRepository;
     private final TransfertCreditRepository transfertCreditRepository;
-    private final TvaDeductibleStockRepository tvaStockRepository;
 
     public void assertCertificatEligible(CertificatCredit certificat, TypeUtilisation type) {
         CertificatUtilisationEligibilityDto eval = evaluate(certificat, type, null);
@@ -232,11 +229,9 @@ public class UtilisationCreditEligibilityHelper {
         if (certificatCreditId == null) {
             return false;
         }
-        boolean transfertExecute = transfertCreditRepository.existsByCertificatCreditIdAndStatut(
+        // Un transfert exécuté, dans l'application ou repris de l'archive, porte le statut TRANSFERE.
+        // Le reste de TVA versé au crédit intérieur ne laisse plus de ligne de stock.
+        return transfertCreditRepository.existsByCertificatCreditIdAndStatut(
                 certificatCreditId, StatutTransfert.TRANSFERE);
-        boolean traceStockTransfert = tvaStockRepository.existsByCertificatCreditIdAndSource(
-                        certificatCreditId, TvaDeductibleStockSource.TRANSFERT_CREDIT)
-                || tvaStockRepository.existsByCertificatCreditIdAndUtilisationDouaneIsNull(certificatCreditId);
-        return transfertExecute || traceStockTransfert;
     }
 }

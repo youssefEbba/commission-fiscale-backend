@@ -46,13 +46,13 @@ class ReleveArchiveLotParserTest {
         assertThat(transfert.getTotalTransfertSortant()).isEqualByComparingTo("2250380");
         assertThat(transfert.getSoldeDouanierCalcule()).isEqualByComparingTo("0");
         assertThat(transfert.getSoldeInterieurCalcule()).isEqualByComparingTo("2430379.73");
-        // Rejeu : le transfert entre au stock, la 1re utilisation intérieure le déduit en entier
-        // (net négatif → report à nouveau), la 2e s'impute sur le solde. Sans importation, on
-        // retrouve exactement le solde du fichier.
-        assertThat(transfert.getStockTvaEntrees()).isEqualByComparingTo("1024880");
-        assertThat(transfert.getStockTvaRestant()).isEqualByComparingTo("0");
-        assertThat(transfert.getUtilisations().get(0).getTvaDeductibleUtilisee()).isEqualByComparingTo("1024880");
-        assertThat(transfert.getUtilisations().get(0).getReportANouveau()).isEqualByComparingTo("993017.93");
+        // Rejeu (méthode validée par la Commission) : le transfert verse sa TVA au crédit intérieur,
+        // chaque TVA intérieure en est retirée telle quelle. On retrouve exactement le solde du fichier.
+        assertThat(transfert.getStockTvaEntrees()).isEqualByComparingTo("0");
+        assertThat(transfert.getStockTva()).isEmpty();
+        assertThat(transfert.getUtilisations().get(0).getTvaDeductibleUtilisee()).isEqualByComparingTo("0");
+        assertThat(transfert.getUtilisations().get(0).getCreditInterieurUtilise()).isEqualByComparingTo("31862.07");
+        assertThat(transfert.getUtilisations().get(0).getReportANouveau()).isEqualByComparingTo("0");
         assertThat(transfert.getUtilisations().get(1).getTvaDeductibleUtilisee()).isEqualByComparingTo("0");
         assertThat(transfert.getUtilisations().get(1).getCreditInterieurUtilise()).isEqualByComparingTo("15448.28");
         assertThat(transfert.getUtilisations()).hasSize(2).noneMatch(UtilisationArchiveDto::isDouaniere);
@@ -74,12 +74,8 @@ class ReleveArchiveLotParserTest {
                 .isEqualByComparingTo(douanier.getSoldeDouanierCalcule());
         assertThat(douanier.getDateMarche()).as("année sur deux chiffres, jour et mois sur un").isEqualTo(Instant.parse("2026-01-06T00:00:00Z"));
         assertThat(douanier.getSoldeDouanierCalcule()).isEqualByComparingTo("1999332.09");
-        // L'importation verse sa TVA au stock ; aucune utilisation intérieure ne la consomme.
-        assertThat(douanier.getStockTva()).singleElement().satisfies(s -> {
-            assertThat(s.getSource()).isEqualTo("UTILISATION_DOUANE");
-            assertThat(s.getIndexUtilisation()).isZero();
-            assertThat(s.getMontantRestant()).isEqualByComparingTo("333819.36");
-        });
+        // La TVA de l'importation est retirée du solde de TVA du cordon, sans mise en réserve.
+        assertThat(douanier.getStockTva()).isEmpty();
         assertThat(douanier.getSoldeInterieurCalcule()).isEqualByComparingTo("1129918.12");
         assertThat(douanier.getUtilisations()).singleElement().satisfies(u -> {
             assertThat(u.isDouaniere()).isTrue();
@@ -97,7 +93,7 @@ class ReleveArchiveLotParserTest {
     }
 
     @Test
-    void leStockDeTvaEstDeduitAvantLeCreditInterieurEtLeDepassementEstPayeParLEntreprise() {
+    void laTvaInterieureEstRetireeSansDeduction_etLeDepassementEstPayeParLEntreprise() {
         ExportPeriodeFixture.Bloc modele = ExportPeriodeFixture.douanier("20602865", "01/2026", "2030/T/016/CPMP/X/2025 DU 06/10/2025");
         java.util.List<ExportPeriodeFixture.Utilisation> utils = new java.util.ArrayList<>(modele.utilisations());
         utils.add(new ExportPeriodeFixture.Utilisation("10/03/2026", "UT 2 | 2/01/2026", "500000", ""));
@@ -108,17 +104,18 @@ class ReleveArchiveLotParserTest {
 
         ReleveArchiveDto r = parser.parseLot(new ExportPeriodeFixture().bloc(bloc).fichier("paiement.xls")).get(0).releve();
 
-        // UT 2 : 500 000 − stock 333 819,36 = 166 180,64 ; le solde (100 000) n'en couvre qu'une part.
+        // UT 2 : 500 000 retirés tels quels ; le solde (100 000) n'en couvre qu'une part, la TVA
+        // payée en douane (333 819,36) n'est pas déduite.
         UtilisationArchiveDto ut2 = r.getUtilisations().get(1);
-        assertThat(ut2.getTvaDeductibleUtilisee()).isEqualByComparingTo("333819.36");
-        assertThat(ut2.getTvaNette()).isEqualByComparingTo("166180.64");
+        assertThat(ut2.getTvaDeductibleUtilisee()).isEqualByComparingTo("0");
+        assertThat(ut2.getTvaNette()).isEqualByComparingTo("500000");
         assertThat(ut2.getCreditInterieurUtilise()).isEqualByComparingTo("100000");
-        assertThat(ut2.getPaiementEntreprise()).isEqualByComparingTo("66180.64");
-        // UT 3 : plus de stock ni de solde, tout est payé par l'entreprise.
+        assertThat(ut2.getPaiementEntreprise()).isEqualByComparingTo("400000");
+        // UT 3 : plus de solde, tout est payé par l'entreprise.
         assertThat(r.getUtilisations().get(2).getPaiementEntreprise()).isEqualByComparingTo("20000");
         assertThat(r.getSoldeInterieurCalcule()).isEqualByComparingTo("0");
         assertThat(r.getStockTvaRestant()).isEqualByComparingTo("0");
-        assertThat(r.getPaiementEntrepriseTotal()).isEqualByComparingTo("86180.64");
+        assertThat(r.getPaiementEntrepriseTotal()).isEqualByComparingTo("420000");
     }
 
     @Test

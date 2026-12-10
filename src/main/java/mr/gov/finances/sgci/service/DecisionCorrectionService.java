@@ -153,6 +153,12 @@ public class DecisionCorrectionService {
                         "Le visa " + firstVisaRole + " est requis en premier");
             }
         }
+        // Le représentant du Trésor intervient le dernier avant le Président : son visa attend ceux
+        // de tous les autres membres concernés (observation de l'équipe de test, décembre 2026).
+        // Ses demandes de pièces (rejet temporaire) restent possibles à tout moment.
+        if (decision == DecisionCorrectionType.VISA) {
+            assertTresorEnDernier(demandeId, role, requiredRoles);
+        }
         if (decision == DecisionCorrectionType.REJET_TEMP) {
             if (motifRejet == null || motifRejet.isBlank()) {
                 throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le motif de rejet est obligatoire");
@@ -474,6 +480,37 @@ public class DecisionCorrectionService {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Le visa " + firstVisaRole + " est requis en premier");
         }
+        assertTresorEnDernier(demandeId, role, requiredRoles);
+    }
+
+    /**
+     * Le représentant du Trésor intervient le dernier avant le Président : son visa attend ceux de
+     * tous les autres membres concernés (observation de l'équipe de test, décembre 2026). Ses
+     * demandes de pièces (rejet temporaire) restent possibles à tout moment.
+     */
+    private void assertTresorEnDernier(Long demandeId, Role role, Set<Role> requiredRoles) {
+        List<Role> manquants = visasAttendusAvantTresor(role, requiredRoles,
+                r -> decisionRepository.existsByDemandeCorrectionIdAndRoleAndDecision(demandeId, r, DecisionCorrectionType.VISA));
+        if (!manquants.isEmpty()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, messageTresorEnDernier(manquants));
+        }
+    }
+
+    /** Membres dont le visa manque encore, quand {@code role} est le Trésor ; vide sinon. */
+    private static List<Role> visasAttendusAvantTresor(Role role, Set<Role> requiredRoles,
+                                                       java.util.function.Predicate<Role> visaPose) {
+        if (role != Role.DGTCP) {
+            return List.of();
+        }
+        return requiredRoles.stream()
+                .filter(r -> r != Role.DGTCP && r != Role.PRESIDENT)
+                .filter(r -> !visaPose.test(r))
+                .sorted()
+                .toList();
+    }
+
+    private static String messageTresorEnDernier(List<Role> manquants) {
+        return "Le Trésor vise en dernier, avant le Président : visa(s) attendu(s) de " + manquants;
     }
 
     /**
@@ -624,6 +661,12 @@ public class DecisionCorrectionService {
                 blocage = "Un rejet temporaire de ce rôle est encore ouvert";
             } else if (visaPrealableManquant) {
                 blocage = "Le visa " + firstVisaRole + " est requis en premier";
+            } else {
+                List<Role> attendus = visasAttendusAvantTresor(role, requiredRoles, r -> decisions.stream()
+                        .anyMatch(d -> d.getRole() == r && d.getDecision() == DecisionCorrectionType.VISA));
+                if (!attendus.isEmpty()) {
+                    blocage = messageTresorEnDernier(attendus);
+                }
             }
             b.visableParAdmin(blocage == null).motifBlocage(blocage);
             result.add(b.build());
