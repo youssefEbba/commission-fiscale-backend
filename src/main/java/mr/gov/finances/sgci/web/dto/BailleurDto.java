@@ -16,4 +16,6 @@ public class BailleurDto {
     private String details;
     /** NATIONAL, MULTILATERAL, BILATERAL, PRIVE ou NON_RENSEIGNE (défaut). */
     private CategorieBailleur categorie;
+    /** Faux pour un bailleur désactivé (retiré des listes de choix). */
+    private Boolean actif;
 }

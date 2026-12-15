@@ -40,6 +40,7 @@ public class BailleurService {
                 .nom(dto.getNom())
                 .details(dto.getDetails())
                 .categorie(dto.getCategorie() != null ? dto.getCategorie() : CategorieBailleur.NON_RENSEIGNE)
+                .actif(true)
                 .build();
         entity = repository.save(entity);
 
@@ -70,12 +71,24 @@ public class BailleurService {
         return result;
     }
 
+    /** Active ou désactive : un bailleur désactivé reste attaché à ses conventions. */
+    @Transactional
+    public BailleurDto setActif(Long id, boolean actif) {
+        Bailleur entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Bailleur non trouvé: " + id));
+        entity.setActif(actif);
+        BailleurDto result = toDto(repository.save(entity));
+        auditService.log(AuditAction.UPDATE, "Bailleur", String.valueOf(id), result);
+        return result;
+    }
+
     private BailleurDto toDto(Bailleur b) {
         return BailleurDto.builder()
                 .id(b.getId())
                 .nom(b.getNom())
                 .details(b.getDetails())
                 .categorie(b.getCategorie() != null ? b.getCategorie() : CategorieBailleur.NON_RENSEIGNE)
+                .actif(b.estActif())
                 .build();
     }
 }

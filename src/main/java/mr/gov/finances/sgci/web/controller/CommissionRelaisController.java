@@ -24,7 +24,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Contrôle d’accès : {@link mr.gov.finances.sgci.service.CommissionRelaisService} vérifie que le compte en base
- * ({@code userId} du JWT) a le rôle {@link mr.gov.finances.sgci.domain.enums.Role#COMMISSION_RELAIS}.
+ * ({@code userId} du JWT) a le rôle {@link mr.gov.finances.sgci.domain.enums.Role#COMMISSION_RELAIS}, et que ce
+ * rôle détient en base le droit {@code commission.relais.*} du geste (sauf pour quitter l'impersonation).
  * Aucun {@code @PreAuthorize} sur les permissions du JWT : en impersonation le jeton ne porte que les droits
  * ENTREPRISE / AUTORITE_CONTRACTANTE.
  */

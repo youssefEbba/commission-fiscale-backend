@@ -17,6 +17,7 @@ import mr.gov.finances.sgci.domain.enums.Role;
 import mr.gov.finances.sgci.domain.enums.StatutAvenant;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
 import mr.gov.finances.sgci.domain.enums.StatutDemande;
+import mr.gov.finances.sgci.domain.enums.StatutMarche;
 import mr.gov.finances.sgci.domain.enums.StatutTransfert;
 import mr.gov.finances.sgci.domain.enums.StatutUtilisation;
 import mr.gov.finances.sgci.repository.AvenantRepository;
@@ -29,6 +30,7 @@ import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.web.dto.ApplicationAvenantRequest;
 import mr.gov.finances.sgci.web.dto.AvenantDto;
 import mr.gov.finances.sgci.web.dto.CreateAvenantRequest;
+import mr.gov.finances.sgci.web.dto.ModifierAvenantRequest;
 import mr.gov.finances.sgci.web.exception.ApiErrorCode;
 import mr.gov.finances.sgci.web.exception.ApiException;
 import org.springframework.stereotype.Service;
@@ -200,14 +202,7 @@ public class AvenantService {
                         "Le crédit choisi n'appartient pas au marché sélectionné");
             }
         }
-        if (request.getType() == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER) {
-            BigDecimal ext = request.getCreditExterieurPropose();
-            BigDecimal inte = request.getCreditInterieurPropose();
-            if ((ext == null && inte == null) || (ext != null && ext.signum() < 0) || (inte != null && inte.signum() < 0)) {
-                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
-                        "Un avenant financier précise les crédits proposés (extérieur et intérieur, positifs ou nuls)");
-            }
-        }
+        exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
         Avenant a = repository.save(Avenant.builder()
                 .numero(referenceSequenceGenerator.next(PREFIX_AVENANT))
                 .type(request.getType())
@@ -224,6 +219,58 @@ public class AvenantService {
         auditService.log(AuditAction.CREATE, "Avenant", String.valueOf(a.getId()), dto);
         notifier(a, "Nouvel avenant " + a.getNumero() + " déposé : à examiner par la DGTCP");
         return dto;
+    }
+
+    /** Un avenant financier précise les crédits proposés, positifs ou nuls. */
+    private static void exigerCreditsProposes(mr.gov.finances.sgci.domain.enums.TypeAvenant type,
+                                              BigDecimal ext, BigDecimal inte) {
+        if (type == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER
+                && ((ext == null && inte == null) || (ext != null && ext.signum() < 0) || (inte != null && inte.signum() < 0))) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Un avenant financier précise les crédits proposés (extérieur et intérieur, positifs ou nuls)");
+        }
+    }
+
+    /**
+     * L'avenant, s'il est encore entre les mains de son déposant : déposé (pas encore pris en charge
+     * par la DGTCP) et déposé par l'appelant lui-même.
+     */
+    private Avenant chargerPourSonDeposant(Long id, AuthenticatedUser user, String geste) {
+        Avenant a = charger(id, user);
+        if (user == null || user.getUserId() == null || !user.getUserId().equals(a.getDeposeParUtilisateurId())) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, "Seul le déposant de l'avenant peut le " + geste);
+        }
+        if (a.getStatut() != StatutAvenant.DEPOSE) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT,
+                    "L'avenant est " + a.getStatut() + " : il ne se " + geste + " plus une fois pris en charge par la DGTCP");
+        }
+        return a;
+    }
+
+    /** Correction par le déposant avant la prise en charge : type, motif, date et crédits proposés. */
+    @Transactional
+    public AvenantDto modifier(Long id, ModifierAvenantRequest request, AuthenticatedUser user) {
+        Avenant a = chargerPourSonDeposant(id, user, "modifier");
+        exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
+        boolean financier = request.getType() == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER;
+        a.setType(request.getType());
+        a.setMotif(request.getMotif());
+        a.setDateSignature(request.getDateSignature());
+        a.setCreditExterieurPropose(financier ? request.getCreditExterieurPropose() : null);
+        a.setCreditInterieurPropose(financier ? request.getCreditInterieurPropose() : null);
+        return enregistrer(a, null, "Avenant " + a.getNumero() + " modifié par son déposant");
+    }
+
+    /** Retrait par le déposant avant la prise en charge : l'avenant passe ANNULE et sort du circuit. */
+    @Transactional
+    public AvenantDto retirer(Long id, String motif, AuthenticatedUser user) {
+        Avenant a = chargerPourSonDeposant(id, user, "retirer");
+        a.setStatut(StatutAvenant.ANNULE);
+        if (motif != null && !motif.isBlank()) {
+            a.setMotifRejet(motif.trim());
+        }
+        return enregistrer(a, null, "Avenant " + a.getNumero() + " retiré par son déposant"
+                + (motif != null && !motif.isBlank() ? " : " + motif.trim() : ""));
     }
 
     // ── instruction ─────────────────────────────────────────────────────────────────────────
@@ -338,7 +385,22 @@ public class AvenantService {
         a.setStatut(StatutAvenant.APPLIQUE);
         a.setAppliqueParId(user.getUserId());
         a.setDateApplication(Instant.now());
+        marquerMarcheAvenant(c, a);
         return enregistrer(a, null, "Avenant " + a.getNumero() + " appliqué : le crédit est mis à jour");
+    }
+
+    /**
+     * Le marché du crédit porte désormais un avenant : il passe AVENANT, statut que rien ne posait
+     * jusque-là. Un marché clôturé ou annulé garde son statut.
+     */
+    private void marquerMarcheAvenant(CertificatCredit c, Avenant a) {
+        Marche m = c.getDemandeCorrection() != null ? c.getDemandeCorrection().getMarche() : null;
+        if (m == null || (m.getStatut() != null && m.getStatut() != StatutMarche.EN_COURS)) {
+            return;
+        }
+        m.setStatut(StatutMarche.AVENANT);
+        auditService.log(AuditAction.UPDATE, "Marche", String.valueOf(m.getId()),
+                Map.of("statut", StatutMarche.AVENANT.name(), "avenantId", a.getId()));
     }
 
     // ── la demande de correction d'un avenant financier ────────────────────────────────────

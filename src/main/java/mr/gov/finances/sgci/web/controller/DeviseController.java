@@ -29,4 +29,17 @@ public class DeviseController {
     public DeviseDto create(@Valid @RequestBody DeviseDto dto) {
         return service.create(dto);
     }
+
+    /** Libellé et symbole ; le code est figé. Président et administrateur. */
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('devise.update')")
+    public DeviseDto update(@PathVariable Long id, @RequestBody DeviseDto dto) {
+        return service.update(id, dto);
+    }
+
+    @PatchMapping("/{id}/actif")
+    @PreAuthorize("hasAuthority('devise.update')")
+    public DeviseDto setActif(@PathVariable Long id, @RequestParam boolean actif) {
+        return service.setActif(id, actif);
+    }
 }

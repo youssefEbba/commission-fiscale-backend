@@ -41,7 +41,7 @@ public class CommissionRelaisService {
 
     @Transactional(readOnly = true)
     public Page<EntrepriseDto> listEntreprises(AuthenticatedUser auth, Pageable pageable, String q) {
-        requireCommissionRelaisAccount(auth.getUserId());
+        requireCommissionRelais(auth.getUserId(), "commission.relais.list.entreprises");
         if (q == null || q.isBlank()) {
             return entrepriseRepository.findAll(pageable).map(this::toEntrepriseDto);
         }
@@ -53,7 +53,7 @@ public class CommissionRelaisService {
 
     @Transactional(readOnly = true)
     public Page<AutoriteContractanteDto> listAutoritesContractantes(AuthenticatedUser auth, Pageable pageable, String q) {
-        requireCommissionRelaisAccount(auth.getUserId());
+        requireCommissionRelais(auth.getUserId(), "commission.relais.list.autorites");
         if (q == null || q.isBlank()) {
             return autoriteContractanteRepository.findAll(pageable).map(this::toAutoriteDto);
         }
@@ -65,7 +65,7 @@ public class CommissionRelaisService {
 
     @Transactional(readOnly = true)
     public LoginResponse impersonateEntreprise(AuthenticatedUser auth, ImpersonateEntrepriseRequest request) {
-        Utilisateur relais = requireCommissionRelaisAccount(auth.getUserId());
+        Utilisateur relais = requireCommissionRelais(auth.getUserId(), "commission.relais.impersonate.entreprise");
         Entreprise ent = entrepriseRepository.findById(request.getEntrepriseId())
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Entreprise introuvable"));
         List<String> perms = new ArrayList<>(permissionService.findPermissionCodesByRole(Role.ENTREPRISE));
@@ -84,7 +84,7 @@ public class CommissionRelaisService {
 
     @Transactional(readOnly = true)
     public LoginResponse impersonateAutorite(AuthenticatedUser auth, ImpersonateAutoriteRequest request) {
-        Utilisateur relais = requireCommissionRelaisAccount(auth.getUserId());
+        Utilisateur relais = requireCommissionRelais(auth.getUserId(), "commission.relais.impersonate.autorite");
         AutoriteContractante ac = autoriteContractanteRepository.findById(request.getAutoriteContractanteId())
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Autorité contractante introuvable"));
         List<String> perms = new ArrayList<>(permissionService.findPermissionCodesUnionAutoriteContractanteProfiles());
@@ -116,6 +116,23 @@ public class CommissionRelaisService {
                 jwtProperties.getExpirationMs()
         );
         return buildLoginResponse(relais, Role.COMMISSION_RELAIS, perms, token, false, null, null);
+    }
+
+    /**
+     * Le compte doit être commission relais, et son rôle détenir encore le droit du geste : retirer
+     * ce droit dans l'écran des rôles le coupe vraiment. Le droit se lit en base, pas dans le jeton,
+     * qui en impersonation ne porte que ceux de l'entité représentée.
+     *
+     * <p>Quitter l'impersonation ({@link #release}) ne dépend d'aucun droit : on ne doit jamais
+     * rester enfermé dans le compte d'une entité.
+     */
+    private Utilisateur requireCommissionRelais(Long userId, String permission) {
+        Utilisateur u = requireCommissionRelaisAccount(userId);
+        if (!permissionService.findPermissionCodesByRole(Role.COMMISSION_RELAIS).contains(permission)) {
+            throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED,
+                    "Le rôle commission relais ne détient plus le droit « " + permission + " »");
+        }
+        return u;
     }
 
     private Utilisateur requireCommissionRelaisAccount(Long userId) {

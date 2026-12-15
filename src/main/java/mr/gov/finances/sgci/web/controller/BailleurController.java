@@ -42,6 +42,13 @@ public class BailleurController {
         return service.update(id, dto);
     }
 
+    /** Désactiver un bailleur le retire des listes de choix, sans toucher à ses conventions. */
+    @PatchMapping("/{id}/actif")
+    @PreAuthorize("hasAuthority('bailleur.update')")
+    public BailleurDto setActif(@PathVariable Long id, @RequestParam boolean actif) {
+        return service.setActif(id, actif);
+    }
+
     /** Conventions liées à ce bailleur, qu'il en soit le principal ou l'un des bailleurs. */
     @GetMapping("/{id}/conventions")
     @PreAuthorize("hasAnyAuthority('convention.view', 'convention.view.all')")

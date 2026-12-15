@@ -14,4 +14,6 @@ public class DeviseDto {
     private String code;
     private String libelle;
     private String symbole;
+    /** Faux pour une devise désactivée (retirée des listes de choix). */
+    private Boolean actif;
 }

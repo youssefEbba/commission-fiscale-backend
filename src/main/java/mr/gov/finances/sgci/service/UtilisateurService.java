@@ -14,6 +14,8 @@ import mr.gov.finances.sgci.repository.EntrepriseRepository;
 import mr.gov.finances.sgci.repository.UtilisateurRepository;
 import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.web.dto.ChangeMyPasswordRequest;
+import mr.gov.finances.sgci.web.dto.CompteAgentCreeDto;
+import mr.gov.finances.sgci.web.dto.CreateCompteAgentRequest;
 import mr.gov.finances.sgci.web.dto.SousTraitantUtilisateurDto;
 import mr.gov.finances.sgci.web.dto.UpdateMyProfileRequest;
 import mr.gov.finances.sgci.web.dto.UpdateUtilisateurRequest;
@@ -23,6 +25,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -37,6 +40,18 @@ public class UtilisateurService {
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
     private final PermissionService permissionService;
+    private final EmailService emailService;
+
+    /**
+     * Rôles des agents de l'administration, les seuls que crée {@link #creerCompteAgent}. Les comptes
+     * d'entreprise, d'autorité contractante et de sous-traitant naissent d'un rattachement ou de la
+     * fiche de leur entité, qui les relie à cette entité.
+     */
+    static final Set<Role> ROLES_AGENTS = EnumSet.of(
+            Role.DGD, Role.DGI, Role.DGTCP, Role.DGB, Role.PRESIDENT, Role.ADMIN_SI, Role.COMMISSION_RELAIS);
+
+    /** Rôles qui donnent la main sur toute l'application : les créer exige aussi le droit d'attribuer un rôle. */
+    private static final Set<Role> ROLES_SENSIBLES = EnumSet.of(Role.PRESIDENT, Role.ADMIN_SI);
 
     @Transactional(readOnly = true)
     public List<UtilisateurDto> findAll() {
@@ -120,6 +135,61 @@ public class UtilisateurService {
         UtilisateurDto result = toDto(u);
         auditService.log(AuditAction.UPDATE, "Utilisateur", String.valueOf(id), toAuditSnapshot(result));
         return result;
+    }
+
+    /**
+     * Crée le compte d'un agent et lui envoie son mot de passe provisoire par courriel.
+     *
+     * <p>Si le courriel ne peut pas partir, le mot de passe est rendu une seule fois dans la réponse,
+     * pour que celui qui a créé le compte le transmette ; il n'est ni enregistré ni journalisé.
+     */
+    @Transactional
+    public CompteAgentCreeDto creerCompteAgent(CreateCompteAgentRequest request, AuthenticatedUser actor) {
+        Role role = request.getRole();
+        if (role == null || !ROLES_AGENTS.contains(role)) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Ce rôle ne se crée pas ici : les comptes d'entreprise et d'autorité contractante "
+                            + "passent par une demande de rattachement ou par la fiche de l'entité");
+        }
+        if (ROLES_SENSIBLES.contains(role)) {
+            assertCanAssignRole(actor);
+        }
+        String username = request.getUsername() == null ? "" : request.getUsername().trim();
+        if (username.isEmpty()) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "L'identifiant est obligatoire");
+        }
+        if (utilisateurRepository.existsByUsername(username)) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Ce nom d'utilisateur est déjà utilisé");
+        }
+        String email = normalizeOptionalText(request.getEmail());
+        if (email == null) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "L'adresse e-mail est obligatoire : le mot de passe provisoire y est envoyé");
+        }
+        if (utilisateurRepository.existsByEmail(email)) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Cet e-mail est déjà utilisé");
+        }
+
+        String motDePasse = MotDePasseProvisoire.generer();
+        Utilisateur u = Utilisateur.builder()
+                .username(username)
+                .passwordHash(passwordEncoder.encode(motDePasse))
+                .role(role)
+                .nomComplet(normalizeOptionalText(request.getNomComplet()))
+                .email(email)
+                .actif(true)
+                .build();
+        u = utilisateurRepository.save(u);
+
+        UtilisateurDto result = toDto(u);
+        auditService.log(AuditAction.CREATE, "Utilisateur", String.valueOf(u.getId()), toAuditSnapshot(result));
+
+        boolean envoye = emailService.sendCompteCree(email, username, u.getNomComplet(), motDePasse);
+        return CompteAgentCreeDto.builder()
+                .utilisateur(result)
+                .emailEnvoye(envoye)
+                .motDePasseProvisoire(envoye ? null : motDePasse)
+                .build();
     }
 
     @Transactional

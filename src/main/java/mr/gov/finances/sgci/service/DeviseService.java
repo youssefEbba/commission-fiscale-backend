@@ -42,6 +42,7 @@ public class DeviseService {
                 .code(code)
                 .libelle(dto.getLibelle())
                 .symbole(dto.getSymbole())
+                .actif(true)
                 .build();
         entity = repository.save(entity);
 
@@ -50,12 +51,50 @@ public class DeviseService {
         return result;
     }
 
+    /**
+     * Modifie le libellé et le symbole. Le code ne change pas : les conventions le citent en clair
+     * ({@code deviseOrigine}), le changer les détacherait de leur devise.
+     */
+    @Transactional
+    public DeviseDto update(Long id, DeviseDto dto) {
+        Devise entity = trouver(id);
+        if (dto.getCode() != null && !dto.getCode().isBlank()
+                && !dto.getCode().trim().equalsIgnoreCase(entity.getCode())) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Le code d'une devise ne se modifie pas : les conventions y font référence");
+        }
+        if (dto.getLibelle() == null || dto.getLibelle().isBlank()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le libellé devise est obligatoire");
+        }
+        entity.setLibelle(dto.getLibelle().trim());
+        entity.setSymbole(dto.getSymbole() == null || dto.getSymbole().isBlank() ? null : dto.getSymbole().trim());
+        DeviseDto result = toDto(repository.save(entity));
+        auditService.log(AuditAction.UPDATE, "Devise", String.valueOf(id), result);
+        return result;
+    }
+
+    /** Active ou désactive : une devise désactivée reste lisible sur les dossiers qui la citent. */
+    @Transactional
+    public DeviseDto setActif(Long id, boolean actif) {
+        Devise entity = trouver(id);
+        entity.setActif(actif);
+        DeviseDto result = toDto(repository.save(entity));
+        auditService.log(AuditAction.UPDATE, "Devise", String.valueOf(id), result);
+        return result;
+    }
+
+    private Devise trouver(Long id) {
+        return repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Devise non trouvée: " + id));
+    }
+
     private DeviseDto toDto(Devise d) {
         return DeviseDto.builder()
                 .id(d.getId())
                 .code(d.getCode())
                 .libelle(d.getLibelle())
                 .symbole(d.getSymbole())
+                .actif(d.estActive())
                 .build();
     }
 }

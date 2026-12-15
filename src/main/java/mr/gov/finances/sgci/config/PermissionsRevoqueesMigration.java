@@ -61,10 +61,7 @@ public class PermissionsRevoqueesMigration implements ApplicationRunner {
                     "user.reset",
                     "user.list",
                     "user.role.assign",
-                    "role.create",
-                    "role.permissions.update",
-                    "role.list",
-                    "role.disable",
+                    // Les droits « role.* » n'existent plus (PermissionsObsoletesMigration).
                     "permissions.manage",
                     "entreprise.create",
                     "entreprise.update",

@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import mr.gov.finances.sgci.domain.entity.AutoriteContractante;
 import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.Entreprise;
-import mr.gov.finances.sgci.domain.entity.LettreCorrection;
 import mr.gov.finances.sgci.domain.entity.DemandeCorrection;
 import mr.gov.finances.sgci.domain.entity.UtilisationCredit;
 import mr.gov.finances.sgci.domain.enums.AuditAction;
@@ -29,7 +28,6 @@ import mr.gov.finances.sgci.repository.DecisionCertificatCreditRepository;
 import mr.gov.finances.sgci.repository.DemandeCorrectionRepository;
 import mr.gov.finances.sgci.repository.DocumentCertificatCreditRepository;
 import mr.gov.finances.sgci.repository.EntrepriseRepository;
-import mr.gov.finances.sgci.repository.LettreCorrectionRepository;
 import mr.gov.finances.sgci.repository.TvaDeductibleStockRepository;
 import mr.gov.finances.sgci.repository.UtilisationCreditRepository;
 import mr.gov.finances.sgci.repository.UtilisateurRepository;
@@ -74,7 +72,6 @@ public class CertificatCreditService {
     private final CertificatCreditRepository repository;
     private final DemandeCorrectionRepository demandeCorrectionRepository;
     private final EntrepriseRepository entrepriseRepository;
-    private final LettreCorrectionRepository lettreCorrectionRepository;
     private final UtilisateurRepository utilisateurRepository;
     private final UtilisationCreditRepository utilisationCreditRepository;
     private final UtilisationCreditService utilisationCreditService;
@@ -517,26 +514,20 @@ public class CertificatCreditService {
         Entreprise entreprise = entrepriseRepository.findById(request.getEntrepriseId())
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Entreprise non trouvée"));
 
-        if (!brouillon && request.getLettreCorrectionId() == null && request.getDemandeCorrectionId() == null) {
-            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "La demande de correction ou la lettre de correction est obligatoire pour la mise en place du crédit d'impôt");
+        // Le crédit se met en place depuis la demande de correction visée. La voie par la lettre de
+        // correction (feuille d'évaluation) n'était alimentée par aucun écran ni aucun service : retirée.
+        if (!brouillon && request.getDemandeCorrectionId() == null) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "La demande de correction est obligatoire pour la mise en place du crédit d'impôt");
         }
 
-        LettreCorrection lettreCorrection = null;
         DemandeCorrection demandeCorrection = null;
-
-        if (request.getLettreCorrectionId() != null) {
-            lettreCorrection = lettreCorrectionRepository.findById(request.getLettreCorrectionId())
-                    .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Lettre de correction non trouvée: " + request.getLettreCorrectionId()));
-            demandeCorrection = lettreCorrection.getFeuilleEvaluation() != null
-                    ? lettreCorrection.getFeuilleEvaluation().getDemandeCorrection()
-                    : null;
-        } else if (request.getDemandeCorrectionId() != null) {
+        if (request.getDemandeCorrectionId() != null) {
             demandeCorrection = demandeCorrectionRepository.findById(request.getDemandeCorrectionId())
                     .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Demande de correction non trouvée: " + request.getDemandeCorrectionId()));
         }
 
         if (!brouillon) {
-            assertMiseEnPlaceTrigger(lettreCorrection, demandeCorrection);
+            assertMiseEnPlaceTrigger(demandeCorrection);
         }
 
         if (demandeCorrection != null && demandeCorrection.getId() != null) {
@@ -573,7 +564,6 @@ public class CertificatCreditService {
                 .soldeTVA(soldeTVA)
                 .statut(initialStatut)
                 .entreprise(entreprise)
-                .lettreCorrection(lettreCorrection)
                 .demandeCorrection(demandeCorrection)
                 .build();
         applyRecapFromCreateRequest(entity, request);
@@ -617,7 +607,7 @@ public class CertificatCreditService {
         if (entity.getDemandeCorrection() != null && entity.getDemandeCorrection().getId() != null) {
             assertAtMostOneActiveCertificatPourDemande(entity.getDemandeCorrection().getId(), entity.getId());
         }
-        assertMiseEnPlaceTrigger(entity.getLettreCorrection(), entity.getDemandeCorrection());
+        assertMiseEnPlaceTrigger(entity.getDemandeCorrection());
         requirementValidator.assertPiecesDepotPresentes(ProcessusDocument.MISE_EN_PLACE_CI,
                 documentService.findActiveDocumentTypes(entity.getId()));
         workflow.validateTransition(StatutCertificat.BROUILLON, StatutCertificat.ENVOYEE);
@@ -655,15 +645,8 @@ public class CertificatCreditService {
         Entreprise entreprise = entrepriseRepository.findById(request.getEntrepriseId())
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Entreprise non trouvée"));
 
-        LettreCorrection lettreCorrection = null;
         DemandeCorrection demandeCorrection = null;
-        if (request.getLettreCorrectionId() != null) {
-            lettreCorrection = lettreCorrectionRepository.findById(request.getLettreCorrectionId())
-                    .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Lettre de correction non trouvée"));
-            demandeCorrection = lettreCorrection.getFeuilleEvaluation() != null
-                    ? lettreCorrection.getFeuilleEvaluation().getDemandeCorrection()
-                    : null;
-        } else if (request.getDemandeCorrectionId() != null) {
+        if (request.getDemandeCorrectionId() != null) {
             demandeCorrection = demandeCorrectionRepository.findById(request.getDemandeCorrectionId())
                     .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Demande de correction non trouvée"));
         }
@@ -673,7 +656,6 @@ public class CertificatCreditService {
         }
 
         entity.setEntreprise(entreprise);
-        entity.setLettreCorrection(lettreCorrection);
         entity.setDemandeCorrection(demandeCorrection);
         entity.setDateValidite(request.getDateValidite());
         entity.setMontantCordon(request.getMontantCordon());
@@ -1331,16 +1313,14 @@ public class CertificatCreditService {
                             + "ce statut est attribué automatiquement lorsque les visas requis " + visasRequis + " sont validés.");
         }
 
-        // MODIFIE relève du circuit d'avenant, qui n'est pas implémenté : l'entité Avenant, dix
-        // permissions « modification.* » et huit types de pièces existent, mais aucun service ni
-        // route ne les met en œuvre, et rien n'écrit ce statut. Le graphe autorisait pourtant
-        // OUVERT → MODIFIE, et cette route est ouverte à « mise_en_place.submit », que détiennent
-        // les trois rôles d'autorité contractante : une AC pouvait déclarer un crédit « modifié »
-        // sans qu'aucun avenant existe.
+        // MODIFIE n'est posé que par l'application d'un avenant (AvenantService.appliquer), après
+        // dépôt, prise en charge par la DGTCP et adoption par le Président. Cette route est ouverte
+        // à « mise_en_place.submit », que détiennent les trois rôles d'autorité contractante : sans
+        // ce garde, une AC pouvait déclarer un crédit « modifié » sans qu'aucun avenant existe.
         if (to == StatutCertificat.MODIFIE) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                    "Transition manuelle vers MODIFIE interdite : ce statut relève du circuit "
-                            + "d'avenant, qui n'est pas encore ouvert.");
+                    "Transition manuelle vers MODIFIE interdite : ce statut est posé par l'application "
+                            + "d'un avenant adopté.");
         }
 
         // La clôture a son circuit propre — proposition puis approbation — qui vérifie
@@ -1395,17 +1375,9 @@ public class CertificatCreditService {
         }
     }
 
-    private void assertMiseEnPlaceTrigger(LettreCorrection lettreCorrection, DemandeCorrection demandeCorrection) {
+    private void assertMiseEnPlaceTrigger(DemandeCorrection demandeCorrection) {
         if (demandeCorrection == null) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "La demande de correction est obligatoire pour la mise en place du crédit d'impôt");
-        }
-        if (lettreCorrection != null) {
-            if (!Boolean.TRUE.equals(lettreCorrection.getSignee())) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "La lettre de correction doit être signée");
-            }
-            if (!Boolean.TRUE.equals(lettreCorrection.getNotifiee())) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "La lettre de correction doit être notifiée");
-            }
         }
         // Une demande issue d'un avenant modifie le crédit existant : elle n'en ouvre pas un second.
         if (demandeCorrection.getId() != null && avenantRepository.existsByDemandeCorrectionId(demandeCorrection.getId())) {

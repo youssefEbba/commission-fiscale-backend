@@ -22,6 +22,7 @@ import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.security.EffectiveIdentityService;
 import mr.gov.finances.sgci.web.dto.CreateSousTraitanceOnboardingRequest;
 import mr.gov.finances.sgci.web.dto.CreateSousTraitanceRequest;
+import mr.gov.finances.sgci.web.dto.ModifierSousTraitanceRequest;
 import mr.gov.finances.sgci.web.dto.EntrepriseDto;
 import mr.gov.finances.sgci.web.dto.SousTraitanceDto;
 import mr.gov.finances.sgci.web.dto.SousTraitanceOnboardingResultDto;
@@ -429,6 +430,31 @@ public class SousTraitanceService {
         SousTraitanceDto result = toDto(st);
         auditService.log(AuditAction.UPDATE, "SousTraitance", String.valueOf(st.getId()),
                 Map.of("action", "revoke_titulaire", "statut", st.getStatut().name()));
+        return result;
+    }
+
+    /**
+     * Correction de la demande par le titulaire, tant que la DGTCP ne s'est pas prononcée : une
+     * demande autorisée, refusée ou révoquée ne se modifie plus (révoquer puis redemander).
+     */
+    @Transactional
+    public SousTraitanceDto modifierParTitulaire(Long id, ModifierSousTraitanceRequest request, AuthenticatedUser user) {
+        SousTraitance st = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Sous-traitance non trouvée: " + id));
+        requireTitulaireOnSousTraitance(st, user);
+        if (st.getStatut() != StatutSousTraitance.DEMANDE) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT,
+                    "La sous-traitance est " + libelle(st.getStatut()) + " : seule une demande en attente de la DGTCP se modifie");
+        }
+        Entreprise sousTraitant = entrepriseRepository.findById(request.getSousTraitantEntrepriseId())
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Entreprise sous-traitante non trouvée"));
+        st.setSousTraitantEntreprise(sousTraitant);
+        st.setContratEnregistre(Boolean.TRUE.equals(request.getContratEnregistre()));
+        st.setVolumes(request.getVolumes());
+        st.setQuantites(request.getQuantites());
+        st = repository.save(st);
+        SousTraitanceDto result = toDto(st);
+        auditService.log(AuditAction.UPDATE, "SousTraitance", String.valueOf(st.getId()), result);
         return result;
     }
 

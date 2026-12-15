@@ -7,6 +7,8 @@ import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.service.SousTraitanceService;
 import mr.gov.finances.sgci.service.UtilisateurService;
 import mr.gov.finances.sgci.web.dto.ChangeMyPasswordRequest;
+import mr.gov.finances.sgci.web.dto.CompteAgentCreeDto;
+import mr.gov.finances.sgci.web.dto.CreateCompteAgentRequest;
 import mr.gov.finances.sgci.web.dto.EntrepriseDto;
 import mr.gov.finances.sgci.web.dto.UpdateMyProfileRequest;
 import mr.gov.finances.sgci.web.dto.UpdateUtilisateurRequest;
@@ -66,6 +68,21 @@ public class UtilisateurController {
     @PreAuthorize("hasAuthority('user.list')")
     public List<UtilisateurDto> getAll() {
         return utilisateurService.findAll();
+    }
+
+    /**
+     * Création du compte d'un agent (DGD, DGI, DGTCP, DGB, Président, administrateur, commission
+     * relais). Le mot de passe provisoire part par courriel ; il n'est rendu ici que si le courriel
+     * n'a pas pu partir.
+     */
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAuthority('user.create')")
+    public CompteAgentCreeDto creerCompteAgent(
+            @Valid @RequestBody CreateCompteAgentRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return utilisateurService.creerCompteAgent(request, user);
     }
 
     /**

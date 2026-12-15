@@ -15,4 +15,7 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     long countByUtilisateurIdAndReadFalse(Long utilisateurId);
 
     Optional<Notification> findByIdAndUtilisateurId(Long id, Long utilisateurId);
+
+    /** Suppression dérivée (lecture puis suppression ligne à ligne) : pas de sous-requête, sûr sur MySQL. */
+    long deleteByUtilisateurIdAndReadTrue(Long utilisateurId);
 }

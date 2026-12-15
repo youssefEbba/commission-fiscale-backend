@@ -79,13 +79,14 @@ public class SignatureService {
     }
 
     @Transactional(readOnly = true)
-    public SignatureDto getActive(TypeEmpreinte type, Role role, Long utilisateurId, AuthenticatedUser user) {
-        Signature entity = resoudreActive(typeOuDefaut(type), role, utilisateurId)
-                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
-                        "Aucune empreinte " + typeOuDefaut(type) + " active pour ce rôle"
-                                + (utilisateurId != null ? "/utilisateur" : "")));
-        assertCanRead(entity, user);
-        return toDto(entity);
+    /**
+     * Empreinte active, ou rien : l'absence d'empreinte est un état normal (aucune n'a encore été
+     * déposée), pas une erreur — l'écran l'affiche comme telle.
+     */
+    public Optional<SignatureDto> getActive(TypeEmpreinte type, Role role, Long utilisateurId, AuthenticatedUser user) {
+        Optional<Signature> entity = resoudreActive(typeOuDefaut(type), role, utilisateurId);
+        entity.ifPresent(e -> assertCanRead(e, user));
+        return entity.map(this::toDto);
     }
 
     /**

@@ -13,5 +13,7 @@ public enum StatutAvenant {
     ADOPTE,
     /** Appliqué par la DGTCP : le crédit et ses soldes sont à jour. */
     APPLIQUE,
-    REJETE
+    REJETE,
+    /** Retiré par son déposant avant la prise en charge par la DGTCP. */
+    ANNULE
 }
