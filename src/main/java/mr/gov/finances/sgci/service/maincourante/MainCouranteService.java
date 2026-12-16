@@ -164,9 +164,15 @@ public class MainCouranteService {
         if (VISA_CERTIFICAT.contains(role)) {
             // Une mise en place envoyée attend d'être prise en charge par l'une de ces directions avant
             // tout visa : sans cette ligne, elle n'apparaissait dans aucune main courante.
+            // Circuit « Trésor » : seule la DGTCP prend en charge ; la DGI et la DGD ne voient plus que
+            // les dossiers de l'ancien circuit.
             lignes.addAll(certificatsAuStatut(scope, maintenant, StatutCertificat.ENVOYEE,
-                    "Prendre en charge la mise en place"));
+                    "Prendre en charge la mise en place",
+                    role == Role.DGTCP ? "" : ANCIEN_CIRCUIT_CERTIFICAT));
             lignes.addAll(certificatsAViser(scope, role, maintenant));
+            if (role == Role.DGTCP) {
+                lignes.addAll(certificatsATransmettre(scope, maintenant));
+            }
             couverts.add("MISE_EN_PLACE");
         }
         if (role == Role.PRESIDENT) {
@@ -345,6 +351,7 @@ public class MainCouranteService {
                 + "where " + predicates.certificat("c", scope, false)
                 + "   and c.statut in (:statuts)"
                 + requis
+                + ANCIEN_CIRCUIT_CERTIFICAT
                 + "   and not exists (select 1 from DecisionCertificatCredit dec"
                 + "                     where dec.certificatCredit = c and dec.role = :role"
                 + "                       and dec.decision = :visa)";
@@ -352,6 +359,22 @@ public class MainCouranteService {
                 Map.of("statuts", CERTIFICAT_EN_CONTROLE, "role", role,
                         "visa", DecisionCorrectionType.VISA),
                 maintenant, "MISE_EN_PLACE", "CertificatCredit", "Poser le visa " + role.name());
+    }
+
+    /** Prédicat HQL : certificat déposé avant le circuit « Trésor » (visas DGI, DGD, DGTCP). */
+    private static final String ANCIEN_CIRCUIT_CERTIFICAT = "   and coalesce(c.circuitTresor, false) = false";
+
+    /** Circuit « Trésor » : en contrôle chez la DGTCP, qui renseigne les montants puis transmet. */
+    private List<LigneMainCouranteDto> certificatsATransmettre(ReportingScope scope, Instant maintenant) {
+        String hql = "select c.id, coalesce(c.reference, c.numero), c.statut, ent.raisonSociale, "
+                + "c.dateEmission "
+                + "from CertificatCredit c left join c.entreprise ent "
+                + "where " + predicates.certificat("c", scope, false)
+                + "   and c.statut in (:statuts)"
+                + "   and c.circuitTresor = true";
+        return lignes(hql, scope, Map.of("statuts", CERTIFICAT_EN_CONTROLE), maintenant,
+                "MISE_EN_PLACE", "CertificatCredit",
+                "Renseigner les montants, ouvrir le crédit et transmettre au Président");
     }
 
     private List<LigneMainCouranteDto> certificatsAValider(ReportingScope scope, Instant maintenant) {
@@ -366,11 +389,18 @@ public class MainCouranteService {
 
     private List<LigneMainCouranteDto> certificatsAuStatut(ReportingScope scope, Instant maintenant,
                                                            StatutCertificat statut, String action) {
+        return certificatsAuStatut(scope, maintenant, statut, action, "");
+    }
+
+    private List<LigneMainCouranteDto> certificatsAuStatut(ReportingScope scope, Instant maintenant,
+                                                           StatutCertificat statut, String action,
+                                                           String filtreCircuit) {
         String hql = "select c.id, coalesce(c.reference, c.numero), c.statut, ent.raisonSociale, "
                 + "c.dateEmission "
                 + "from CertificatCredit c left join c.entreprise ent "
                 + "where " + predicates.certificat("c", scope, false)
-                + "   and c.statut = :statut";
+                + "   and c.statut = :statut"
+                + filtreCircuit;
         return lignes(hql, scope, Map.of("statut", statut), maintenant,
                 "MISE_EN_PLACE", "CertificatCredit", action);
     }
@@ -599,30 +629,36 @@ public class MainCouranteService {
                                                                    Instant maintenant) {
         List<LigneMainCouranteDto> out = new ArrayList<>();
         for (TypeUtilisation type : TypeUtilisation.values()) {
-            Set<StatutUtilisation> attendus = EtapesUtilisation.statutsAttendantLeRole(type, role);
-            if (attendus.isEmpty()) {
-                continue;
-            }
-            String hql = "select u.id, coalesce(u.reference, concat('#', cast(u.id as string))), "
-                    + "u.statut, ent.raisonSociale, u.dateDemande "
-                    + "from UtilisationCredit u left join u.entreprise ent "
-                    + "where " + predicates.utilisation("u", scope, false)
-                    + "   and u.type = :type and u.statut in (:attendus)";
-            for (Object[] row : runner.lignes(hql, scope,
-                    Map.of("type", type, "attendus", attendus))) {
-                StatutUtilisation statut = StatutUtilisation.valueOf(texte(row[2]));
-                Instant reference = (Instant) row[4];
-                out.add(LigneMainCouranteDto.builder()
-                        .processus("UTILISATION")
-                        .type("UtilisationCredit")
-                        .id(nombre(row[0]))
-                        .reference(texte(row[1]))
-                        .statut(statut.name())
-                        .entrepriseRaisonSociale(texte(row[3]))
-                        .action(EtapesUtilisation.action(type, statut))
-                        .dateReference(reference)
-                        .joursDAttente(jours(reference, maintenant))
-                        .build());
+            // Deux circuits coexistent : l'ancien pour les dossiers déposés avant décembre 2026, le
+            // circuit « Trésor » pour les autres. Chacun désigne ses propres rôles.
+            for (boolean circuitTresor : new boolean[] {false, true}) {
+                Set<StatutUtilisation> attendus = EtapesUtilisation.statutsAttendantLeRole(type, role, circuitTresor);
+                if (attendus.isEmpty()) {
+                    continue;
+                }
+                String hql = "select u.id, coalesce(u.reference, concat('#', cast(u.id as string))), "
+                        + "u.statut, ent.raisonSociale, u.dateDemande "
+                        + "from UtilisationCredit u left join u.entreprise ent "
+                        + "where " + predicates.utilisation("u", scope, false)
+                        + "   and u.type = :type and u.statut in (:attendus)"
+                        + (circuitTresor ? "   and u.circuitTresor = true"
+                                         : "   and coalesce(u.circuitTresor, false) = false");
+                for (Object[] row : runner.lignes(hql, scope,
+                        Map.of("type", type, "attendus", attendus))) {
+                    StatutUtilisation statut = StatutUtilisation.valueOf(texte(row[2]));
+                    Instant reference = (Instant) row[4];
+                    out.add(LigneMainCouranteDto.builder()
+                            .processus("UTILISATION")
+                            .type("UtilisationCredit")
+                            .id(nombre(row[0]))
+                            .reference(texte(row[1]))
+                            .statut(statut.name())
+                            .entrepriseRaisonSociale(texte(row[3]))
+                            .action(EtapesUtilisation.action(type, statut, circuitTresor))
+                            .dateReference(reference)
+                            .joursDAttente(jours(reference, maintenant))
+                            .build());
+                }
             }
         }
         return out;

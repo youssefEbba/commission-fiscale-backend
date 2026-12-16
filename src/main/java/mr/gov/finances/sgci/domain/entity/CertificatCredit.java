@@ -112,6 +112,21 @@ public class CertificatCredit {
     @Builder.Default
     private StatutCertificat statut = StatutCertificat.EN_CONTROLE;
 
+    /**
+     * {@code TRUE} : dossier instruit selon le circuit « Trésor » (notes du client, décembre 2026).
+     * La DGTCP instruit seule, ouvre le crédit et génère le certificat, puis le transmet au
+     * Président, qui signe ; la DGI et la DGD ne visent plus, elles sont notifiées.
+     *
+     * <p>Posé au dépôt. {@code null} ou {@code FALSE} : dossier déposé avant ce circuit, qui finit
+     * selon l'ancien (visas DGI, DGD et DGTCP).
+     */
+    @Column(name = "circuit_tresor")
+    private Boolean circuitTresor;
+
+    public boolean circuitTresor() {
+        return Boolean.TRUE.equals(circuitTresor);
+    }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "entreprise_id", nullable = false)
     private Entreprise entreprise;

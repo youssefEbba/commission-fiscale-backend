@@ -141,6 +141,11 @@ public class SeedRbac {
         createPermission("utilisation.douane.dgtcp.transmettre.president",
                 "Contrôler le dossier (bulletin visé, chèque certifié) et le transmettre au Président");
         createPermission("utilisation.douane.dgtcp.quittances", "Saisir les quittances Trésor");
+        // Circuit « Trésor » (décembre 2026) : la DGTCP instruit seule, la Douane corrige à sa demande.
+        createPermission("utilisation.douane.dgtcp.correction.demander",
+                "Demander une correction à la Douane (droits complémentaires)");
+        createPermission("utilisation.douane.dgd.correction",
+                "Corriger le bulletin à la demande du Trésor et le lui renvoyer");
         createPermission("utilisation.dgtcp.cloturer",
                 "Clôturer une utilisation une fois le crédit débité (liquidation ou apurement)");
         createPermission("utilisation.douane.dgtcp.history.view", "Consulter l'historique des liquidations");
@@ -156,6 +161,8 @@ public class SeedRbac {
         createPermission("utilisation.interieur.dgtcp.reject", "Rejeter la demande Intérieur");
         createPermission("utilisation.interieur.dgi.view", "Consulter les utilisations Intérieur");
         createPermission("utilisation.interieur.dgi.quittance", "Déposer la quittance DGI attestant le paiement de la TVA intérieure (étape préalable à l'apurement)");
+        createPermission("utilisation.interieur.dgtcp.quittance",
+                "Saisir la quittance DGI de la TVA intérieure (circuit Trésor)");
         createPermission("utilisation.ac.view",
                 "Consulter les utilisations de crédit liées aux certificats de son périmètre (AC / délégué)");
         createPermission("utilisation.interieur.dgi.decision", "Enregistrer visa ou rejet temporaire (DGI, TVA intérieure)");
@@ -417,8 +424,9 @@ public class SeedRbac {
                 "reporting.view"
         );
 
+        // Plus de "mise_en_place.annuler" : la demande de mise en place appartient à l'autorité
+        // contractante, l'entreprise ne la dépose pas et ne l'annule pas (décision du 16 déc. 2026).
         assign(Role.ENTREPRISE,
-                "mise_en_place.annuler",
                 "correction.entreprise.queue.view",
                 "correction.reclamation.submit",
                 "correction.reclamation.annuler",
@@ -485,6 +493,7 @@ public class SeedRbac {
                 "utilisation.douane.dgd.queue.view",
                 "utilisation.douane.dgd.verify",
                 "utilisation.douane.dgd.quittance.visa",
+                "utilisation.douane.dgd.correction",
                 "utilisation.douane.dgd.reject",
             "transfert.dgd.visa",
                 "utilisation.douane.dgd.resolve",
@@ -601,8 +610,10 @@ public class SeedRbac {
                 "utilisation.douane.dgtcp.resolve",
                 "utilisation.douane.dgtcp.envoyer.tresor",
                 "utilisation.douane.dgtcp.quittances",
+                "utilisation.douane.dgtcp.correction.demander",
                 "utilisation.douane.dgtcp.transmettre.president",
                 "utilisation.dgtcp.cloturer",
+                "utilisation.interieur.dgtcp.quittance",
                 "utilisation.interieur.dgtcp.queue.view",
                 "utilisation.interieur.dgtcp.verify",
                 "utilisation.interieur.dgtcp.validate",

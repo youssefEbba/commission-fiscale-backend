@@ -50,6 +50,8 @@ public class CertificatCreditDto {
     private BigDecimal totalCreditImpotRecap;
 
     private StatutCertificat statut;
+    /** Dossier instruit selon le circuit « Trésor » ; {@code false} : ancien circuit (visas). */
+    private boolean circuitTresor;
     private Long entrepriseId;
     private String entrepriseRaisonSociale;
 

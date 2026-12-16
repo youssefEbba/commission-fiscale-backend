@@ -1,5 +1,6 @@
 package mr.gov.finances.sgci.service.utilisation;
 
+import mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy;
 import mr.gov.finances.sgci.domain.entity.NumerosJustificatifs;
 import mr.gov.finances.sgci.web.dto.ModificationMontantsPresidentRequest;
 import mr.gov.finances.sgci.domain.MontantsTexte;
@@ -115,6 +116,7 @@ public class UtilisationCreditOperations {
     private final EffectiveIdentityService effectiveIdentityService;
     private final UtilisationCreditEligibilityHelper eligibilityHelper;
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
+    private final mr.gov.finances.sgci.domain.circuit.CircuitTresorActivation circuitTresorActivation;
 
     @Transactional(readOnly = true)
     public List<UtilisationCreditDto> findAll() {
@@ -411,6 +413,7 @@ public class UtilisationCreditOperations {
         if (!brouillon && requirementValidator.exigeDesPiecesAuDepot(resolveProcessus(entity))) {
             brouillon = true;
             entity.setStatut(StatutUtilisation.BROUILLON);
+            entity.setCircuitTresor(null);
             entity = repository.save(entity);
         }
         UtilisationCreditDto result = toDto(entity);
@@ -515,6 +518,8 @@ public class UtilisationCreditOperations {
         assertRequiredDocumentsPresent(entity);
         workflow.validateTransition(StatutUtilisation.BROUILLON, StatutUtilisation.DEMANDEE);
         entity.setStatut(StatutUtilisation.DEMANDEE);
+        // Tout dépôt suit désormais le circuit « Trésor » ; seuls les dossiers déjà déposés gardent l'ancien.
+        entity.setCircuitTresor(circuitTresorActivation.marqueurDepot());
         // Déposée maintenant : la date du brouillon n'est pas celle du dépôt (récépissé, reporting).
         entity.setDateDemande(java.time.Instant.now());
         entity = repository.save(entity);
@@ -689,9 +694,11 @@ public class UtilisationCreditOperations {
                     "Cette utilisation n'est pas de type TVA intérieure");
         }
         Role role = user != null ? user.getRole() : null;
-        if (role != Role.DGI && role != Role.ADMIN_SI) {
-            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Seule la DGI peut déposer la quittance de TVA intérieure");
+        Role saisissant = entity.circuitTresor() ? Role.DGTCP : Role.DGI;
+        if (role != saisissant && role != Role.ADMIN_SI) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, entity.circuitTresor()
+                    ? "Le Trésor instruit seul ce dossier : la quittance DGI est saisie par la DGTCP"
+                    : "Seule la DGI peut déposer la quittance de TVA intérieure");
         }
 
         StatutUtilisation actuel = entity.getStatut();
@@ -1273,7 +1280,10 @@ public class UtilisationCreditOperations {
         u.setDateDemande(Instant.now());
         u.setReference(referenceSequenceGenerator.next(ReferenceSequenceGenerator.PREFIX_UTILISATION));
         u.setMontant(r.getMontant());
-        u.setStatut(Boolean.TRUE.equals(r.getBrouillon()) ? StatutUtilisation.BROUILLON : StatutUtilisation.DEMANDEE);
+        boolean brouillon = Boolean.TRUE.equals(r.getBrouillon());
+        u.setStatut(brouillon ? StatutUtilisation.BROUILLON : StatutUtilisation.DEMANDEE);
+        // Déposée maintenant : le circuit « Trésor » s'applique. Un brouillon le recevra à sa soumission.
+        u.setCircuitTresor(brouillon ? null : circuitTresorActivation.marqueurDepot());
         u.setCertificatCredit(c);
         u.setEntreprise(e);
     }
@@ -1316,6 +1326,27 @@ public class UtilisationCreditOperations {
             assertJustificatifAccepte(file);
         }
 
+        TotauxBulletin totaux = appliquerDecisionsLignes(d, lireDecisionsLignes(decisionsJson), false);
+
+        if (file != null && !file.isEmpty()) {
+            deposerPieceDuCircuit(entity, "BULLETIN_ANNOTE", file);
+        }
+
+        appliquerTotaux(d, totaux);
+        d.setStatut(StatutUtilisation.VISE);
+
+        entity = repository.save(d);
+        UtilisationCreditDto result = toDto(entity);
+        auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
+        notifyUtilisationStatutChange(entity, StatutUtilisation.VISE, user);
+        return result;
+    }
+
+    /** Totaux d'un bulletin après application des décisions par ligne. */
+    private record TotauxBulletin(BigDecimal prisEnCharge, BigDecimal aPayer, BigDecimal tvaAuCI) {
+    }
+
+    private List<LiquiderUtilisationDouaneRequest.DecisionLigneRequest> lireDecisionsLignes(String decisionsJson) {
         List<LiquiderUtilisationDouaneRequest.DecisionLigneRequest> decisions;
         try {
             decisions = objectMapper.readValue(decisionsJson,
@@ -1324,11 +1355,23 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
                     "Format JSON invalide pour le champ 'decisions': " + e.getMessage());
         }
-
         if (decisions == null || decisions.isEmpty()) {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "La liste des décisions par ligne est obligatoire");
         }
+        return decisions;
+    }
 
+    /**
+     * Affecte chaque ligne du bulletin (AU_CI ou A_PAYER), applique les valeurs corrigées et rend
+     * les totaux. Partagé par le visa de la Douane, sa correction et la validation par le Trésor.
+     *
+     * @param retenirAffectationEnPlace sans décision explicite sur une ligne, garder l'affectation
+     *                                  déjà posée (par une correction de la Douane) plutôt que la
+     *                                  proposition de l'entreprise.
+     */
+    private TotauxBulletin appliquerDecisionsLignes(UtilisationDouaniere d,
+                                                    List<LiquiderUtilisationDouaneRequest.DecisionLigneRequest> decisions,
+                                                    boolean retenirAffectationEnPlace) {
         // Construire maps : décision et valeur corrigée par ligneId
         Map<Long, AffectationTaxe> decisionMap = new java.util.HashMap<>();
         Map<Long, BigDecimal> valeurMap = new java.util.HashMap<>();
@@ -1362,6 +1405,8 @@ public class UtilisationCreditOperations {
             if (aff == null) {
                 if (val.compareTo(BigDecimal.ZERO) == 0) {
                     aff = AffectationTaxe.A_PAYER;
+                } else if (retenirAffectationEnPlace && ligne.getAffectation() != null) {
+                    aff = ligne.getAffectation();
                 } else if (ligne.getAffectationEntreprise() != null) {
                     // Validation implicite : le DGD retient la proposition entreprise
                     aff = ligne.getAffectationEntreprise();
@@ -1387,43 +1432,160 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Le montant total pris en charge par le CI doit être > 0");
         }
+        return new TotauxBulletin(totalPrisEnCharge, totalAPayer, tvaAuCI);
+    }
 
-        // Stockage MinIO (bulletin optionnel) avant transition EN_CONTROLE_DGD
-        if (file != null && !file.isEmpty()) {
-            // Désactiver l'ancien bulletin annoté s'il existe
-            documentUtilisationCreditRepository
-                    .findByUtilisationCreditIdAndCodeDocumentAndActifTrue(id, "BULLETIN_ANNOTE")
-                    .ifPresent(prev -> {
-                        prev.setActif(false);
-                        documentUtilisationCreditRepository.save(prev);
-                    });
-            String fileUrl = minioService.uploadFile(file);
-            mr.gov.finances.sgci.domain.entity.DocumentUtilisationCredit doc =
-                    mr.gov.finances.sgci.domain.entity.DocumentUtilisationCredit.builder()
-                            .codeDocument("BULLETIN_ANNOTE")
-                            .nomFichier(file.getOriginalFilename() != null ? file.getOriginalFilename() : file.getName())
-                            .chemin(fileUrl)
-                            .dateUpload(Instant.now())
-                            .taille(file.getSize())
-                            .version(1)
-                            .actif(true)
-                            .utilisationCredit(entity)
-                            .build();
-            documentUtilisationCreditRepository.save(doc);
+    private static void appliquerTotaux(UtilisationDouaniere d, TotauxBulletin totaux) {
+        d.setTotalPrisEnCharge(totaux.prisEnCharge());
+        d.setTotalAPayer(totaux.aPayer());
+        d.setMontantTVA(totaux.tvaAuCI());
+        d.setMontantDroits(totaux.prisEnCharge().subtract(totaux.tvaAuCI()));
+        d.setMontant(totaux.prisEnCharge());
+    }
+
+    /**
+     * Dépose une pièce produite par le circuit (bulletin annoté, certificat à signer) : l'ancienne
+     * version active est désactivée, pas supprimée. Le stockage précède toute mutation du dossier.
+     */
+    private void deposerPieceDuCircuit(UtilisationCredit entity, String codeDocument, MultipartFile file) throws IOException {
+        String fileUrl = minioService.uploadFile(file);
+        int version = 1;
+        DocumentUtilisationCredit precedent = documentUtilisationCreditRepository
+                .findByUtilisationCreditIdAndCodeDocumentAndActifTrue(entity.getId(), codeDocument)
+                .orElse(null);
+        if (precedent != null) {
+            precedent.setActif(false);
+            documentUtilisationCreditRepository.save(precedent);
+            version = precedent.getVersion() != null ? precedent.getVersion() + 1 : 2;
         }
+        documentUtilisationCreditRepository.save(DocumentUtilisationCredit.builder()
+                .codeDocument(codeDocument)
+                .nomFichier(file.getOriginalFilename() != null ? file.getOriginalFilename() : file.getName())
+                .chemin(fileUrl)
+                .dateUpload(Instant.now())
+                .taille(file.getSize())
+                .version(version)
+                .actif(true)
+                .utilisationCredit(entity)
+                .build());
+    }
 
-        d.setTotalPrisEnCharge(totalPrisEnCharge);
-        d.setTotalAPayer(totalAPayer);
-        d.setMontantTVA(tvaAuCI);
-        d.setMontantDroits(totalPrisEnCharge.subtract(tvaAuCI));
-        d.setMontant(totalPrisEnCharge);
+    // ── Circuit « Trésor » : instruction de la douane par la DGTCP ─────────────────────────────
+
+    /**
+     * La DGTCP demande à la Douane de corriger le bulletin (droits complémentaires, affectation d'une
+     * ligne). Le dossier lui revient après correction, autant de fois que nécessaire.
+     *
+     * <p>Statut résultant : {@link StatutUtilisation#EN_CORRECTION_DGD}.
+     */
+    @Transactional
+    public UtilisationCreditDto demanderCorrectionDgd(Long id, String motif, AuthenticatedUser user) {
+        UtilisationDouaniere d = douaneDuCircuitTresor(id);
+        if (user == null || user.getRole() != Role.DGTCP) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "Seule la DGTCP sollicite une correction de la Douane");
+        }
+        if (motif == null || motif.isBlank()) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Le motif de la demande de correction est obligatoire");
+        }
+        if (d.getStatut() != StatutUtilisation.EN_VERIFICATION) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "La correction se demande pendant l'instruction par le Trésor (en vérification). "
+                            + "Statut actuel : " + d.getStatut());
+        }
+        workflow.validateTransition(d.getStatut(), StatutUtilisation.EN_CORRECTION_DGD);
+        d.setMotifCorrectionDgd(motif.trim());
+        d.setDateDemandeCorrectionDgd(Instant.now());
+        d.setStatut(StatutUtilisation.EN_CORRECTION_DGD);
+        UtilisationCredit entity = repository.save(d);
+
+        UtilisationCreditDto result = toDto(entity);
+        auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id),
+                Map.of("evenement", "Correction demandée à la Douane par le Trésor", "motif", motif.trim()));
+        workflowNotificationHelper.utilisationCorrectionDgd(entity, user, true, motif);
+        return result;
+    }
+
+    /**
+     * La Douane corrige le bulletin à la demande du Trésor et le lui renvoie : affectation des lignes,
+     * valeurs corrigées, bulletin annoté obligatoire.
+     *
+     * <p>Statut résultant : {@link StatutUtilisation#EN_VERIFICATION}.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public UtilisationCreditDto corrigerParDgd(Long id, String decisionsJson, MultipartFile file,
+                                               AuthenticatedUser user) throws IOException {
+        UtilisationDouaniere d = douaneDuCircuitTresor(id);
+        if (user == null || user.getRole() != Role.DGD) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "La correction du bulletin revient à la Douane");
+        }
+        if (d.getStatut() != StatutUtilisation.EN_CORRECTION_DGD) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Aucune correction n'est demandée à la Douane sur ce dossier. Statut actuel : " + d.getStatut());
+        }
+        if (file == null || file.isEmpty()) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Le bulletin annoté est obligatoire pour renvoyer la correction au Trésor");
+        }
+        assertJustificatifAccepte(file);
+        workflow.validateTransition(d.getStatut(), StatutUtilisation.EN_VERIFICATION);
+
+        TotauxBulletin totaux = appliquerDecisionsLignes(d, lireDecisionsLignes(decisionsJson), true);
+        deposerPieceDuCircuit(d, "BULLETIN_ANNOTE", file);
+        appliquerTotaux(d, totaux);
+        d.setStatut(StatutUtilisation.EN_VERIFICATION);
+        UtilisationCredit entity = repository.save(d);
+
+        UtilisationCreditDto result = toDto(entity);
+        auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
+        workflowNotificationHelper.utilisationCorrectionDgd(entity, user, false, null);
+        return result;
+    }
+
+    /**
+     * Le Trésor valide la liquidation : sans correction de la Douane, les affectations proposées par
+     * l'entreprise sont retenues ; après correction, celles de la Douane.
+     *
+     * <p>Statut résultant : {@link StatutUtilisation#VISE}. Le chèque n'est attendu que si une part
+     * reste à payer par l'entreprise ; sinon la DGTCP enregistre directement ses quittances.
+     */
+    @Transactional
+    public UtilisationCreditDto validerLiquidationTresor(Long id, AuthenticatedUser user) {
+        UtilisationDouaniere d = douaneDuCircuitTresor(id);
+        if (user == null || user.getRole() != Role.DGTCP) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "La validation de la liquidation revient au Trésor");
+        }
+        if (d.getStatut() != StatutUtilisation.EN_VERIFICATION) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Le dossier doit être en vérification par le Trésor. Statut actuel : " + d.getStatut());
+        }
+        workflow.validateTransition(d.getStatut(), StatutUtilisation.VISE);
+
+        appliquerTotaux(d, appliquerDecisionsLignes(d, List.of(), true));
         d.setStatut(StatutUtilisation.VISE);
+        UtilisationCredit entity = repository.save(d);
 
-        entity = repository.save(d);
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
         notifyUtilisationStatutChange(entity, StatutUtilisation.VISE, user);
         return result;
+    }
+
+    private UtilisationDouaniere douaneDuCircuitTresor(Long id) {
+        UtilisationCredit entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
+                        "Utilisation de crédit non trouvée: " + id));
+        if (!(entity instanceof UtilisationDouaniere d)) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Cette utilisation n'est pas de type Douane");
+        }
+        if (!entity.circuitTresor()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Ce dossier a été déposé avant le circuit Trésor : il suit l'ancien circuit (contrôle de la Douane)");
+        }
+        return d;
     }
 
     /**
@@ -1502,6 +1664,21 @@ public class UtilisationCreditOperations {
      */
     @Transactional
     public UtilisationCreditDto transmettreAuPresident(Long id, AuthenticatedUser user) {
+        try {
+            return transmettreAuPresident(id, null, user);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Transmission au Président. Dans le circuit « Trésor », la DGTCP joint le certificat
+     * d'utilisation qu'elle a généré — version à signer, pièce interne — et le numéro est réservé ;
+     * le bulletin annoté n'est exigé que dans l'ancien circuit, où la Douane vise toujours.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public UtilisationCreditDto transmettreAuPresident(Long id, MultipartFile certificatASigner,
+                                                       AuthenticatedUser user) throws IOException {
         UtilisationCredit entity = repository.findById(id)
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
                         "Utilisation non trouvée: " + id));
@@ -1522,7 +1699,18 @@ public class UtilisationCreditOperations {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
                     "Seul DGTCP peut transmettre le dossier au Président");
         }
-        if (entity instanceof UtilisationDouaniere d && documentUtilisationCreditRepository
+        if (entity.circuitTresor()) {
+            if (entity.getNumeroCertificatUtilisation() == null) {
+                throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                        "Réservez d'abord le numéro du certificat d'utilisation : il figure sur la pièce à signer");
+            }
+            if (certificatASigner == null || certificatASigner.isEmpty()) {
+                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                        "Le certificat d'utilisation généré par le Trésor est obligatoire à la transmission");
+            }
+            assertJustificatifAccepte(certificatASigner);
+            deposerPieceDuCircuit(entity, "CERTIFICAT_UTILISATION_A_SIGNER", certificatASigner);
+        } else if (entity instanceof UtilisationDouaniere && documentUtilisationCreditRepository
                 .findByUtilisationCreditIdAndCodeDocumentAndActifTrue(id, "BULLETIN_ANNOTE").isEmpty()) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Le bulletin annoté par la DGD doit être au dossier avant la transmission");
@@ -1548,6 +1736,10 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Cette utilisation n'est pas de type Douane");
         }
 
+        if (entity.circuitTresor()) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Circuit Trésor : pas d'envoi au Trésor, la DGTCP enregistre directement ses quittances");
+        }
         // Le chèque saisi, le dossier part au Trésor ; le certificat viendra après la liquidation.
         // Un dossier engagé sous l'ancien ordre part, lui, de son certificat déjà émis.
         boolean ancienOrdre = entity.getStatut() == StatutUtilisation.CERTIFICAT_EMIS && !entity.creditDebite();
@@ -1590,9 +1782,22 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Cette utilisation n'est pas de type Douane");
         }
 
-        workflow.validateTransition(entity.getStatut(), StatutUtilisation.QUITTANCES_ENREGISTREES);
+        StatutUtilisation actuel = entity.getStatut();
+        boolean etapeDuCircuitTresor = actuel == StatutUtilisation.VISE || actuel == StatutUtilisation.CHEQUE_SAISI;
+        if (etapeDuCircuitTresor && !entity.circuitTresor()) {
+            // Ancien circuit : les quittances suivent l'envoi au Trésor.
+            throw new mr.gov.finances.sgci.workflow.WorkflowTransitionException(
+                    actuel.name(), StatutUtilisation.QUITTANCES_ENREGISTREES.name(), "UtilisationCredit");
+        }
+        workflow.validateTransition(actuel, StatutUtilisation.QUITTANCES_ENREGISTREES);
         if (user == null || user.getRole() != Role.DGTCP) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, "Seul DGTCP peut saisir les quittances Trésor");
+        }
+        if (entity.circuitTresor() && actuel == StatutUtilisation.VISE
+                && d.getTotalAPayer() != null && d.getTotalAPayer().signum() > 0) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Une part reste à payer par l'entreprise : les quittances s'enregistrent après la saisie "
+                            + "de son chèque certifié");
         }
 
         List<SaisirQuittancesRequest.QuittanceItem> items;
@@ -1757,6 +1962,10 @@ public class UtilisationCreditOperations {
                     "La liquidation requiert le statut QUITTANCES_ENREGISTREES (ou VISE pour l'ancien workflow). Statut actuel : " + statut);
         }
 
+        if (entity.circuitTresor() && statut != StatutUtilisation.QUITTANCES_ENREGISTREES) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "La liquidation suit l'enregistrement des quittances du Trésor. Statut actuel : " + statut);
+        }
         workflow.validateTransition(entity.getStatut(), StatutUtilisation.LIQUIDEE);
         assertActorCanTransition(entity, StatutUtilisation.LIQUIDEE, user);
 
@@ -1874,9 +2083,20 @@ public class UtilisationCreditOperations {
                 || entity.getStatut() == StatutUtilisation.CERTIFICAT_EMIS) {
             return toDto(entity);
         }
-        String code = codeBlocageEmissionCertificat(entity, user, Role.PRESIDENT);
-        if (code != null) {
-            throw exceptionBlocageEmissionCertificat(code, entity, user, Role.PRESIDENT);
+        if (entity.circuitTresor() && user != null && user.getRole() == Role.DGTCP) {
+            // Circuit « Trésor » : la DGTCP génère le certificat, qui porte le numéro, avant de le
+            // transmettre au Président. Le crédit doit être débité, comme pour la transmission.
+            StatutUtilisation debite = statutCreditDebite(entity);
+            if (entity.getStatut() != debite || !entity.creditDebite()) {
+                throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                        "Le numéro se réserve une fois le crédit débité (statut " + debite
+                                + "). Statut actuel : " + entity.getStatut());
+            }
+        } else {
+            String code = codeBlocageEmissionCertificat(entity, user, Role.PRESIDENT);
+            if (code != null) {
+                throw exceptionBlocageEmissionCertificat(code, entity, user, Role.PRESIDENT);
+            }
         }
         entity.setNumeroCertificatUtilisation(referenceSequenceGenerator
                 .nextSansMois(ReferenceSequenceGenerator.PREFIX_CERTIFICAT_UTILISATION));
@@ -2150,7 +2370,8 @@ public class UtilisationCreditOperations {
         // réservé, pas le fait qu'une quittance existe.
         boolean justificatifsVisibles = dossier != null && visibiliteDocumentService.visiblePour(
                 ProcessusDocument.UTILISATION_CI_DOUANE, "QUITTANCE_TRESOR",
-                dossier.getStatut(), user != null ? user.getRole() : null);
+                OuvertureDocumentsPolicy.etat(dossier.getStatut(), dossier.isCircuitTresor()),
+                user != null ? user.getRole() : null);
         return quittanceTresorRepository.findByUtilisationDouaniere_IdOrderByDateQuittanceAscIdAsc(utilisationId)
                 .stream()
                 .map(q -> QuittanceTresorDto.builder()
@@ -2184,7 +2405,7 @@ public class UtilisationCreditOperations {
             dto.setCertificatUtilisationCommunicable(true);
             return dto;
         }
-        StatutUtilisation statut = utilisation.getStatut();
+        Object statut = OuvertureDocumentsPolicy.etat(utilisation);
         // Le numéro suit la pièce : le montrer avant elle, c'était annoncer un certificat que
         // l'entreprise ne peut pas encore ouvrir.
         boolean certificatCommunicable = certificatUtilisationCommunicable(utilisation, role);
@@ -2221,7 +2442,7 @@ public class UtilisationCreditOperations {
      */
     private boolean certificatUtilisationCommunicable(UtilisationCredit utilisation, Role role) {
         return visibiliteDocumentService.visiblePour(resolveProcessus(utilisation),
-                TypeDocument.CERTIFICAT_UTILISATION.name(), utilisation.getStatut(), role);
+                TypeDocument.CERTIFICAT_UTILISATION.name(), OuvertureDocumentsPolicy.etat(utilisation), role);
     }
 
     /** Délègue à la résolution partagée : trois copies de cette règle finiraient par diverger. */
@@ -2271,6 +2492,11 @@ public class UtilisationCreditOperations {
         if (to == StatutUtilisation.INCOMPLETE || to == StatutUtilisation.A_RECONTROLER) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Transition " + to + " est gérée automatiquement par le système (rejet temporaire / résolution)");
+        }
+
+        if (utilisation.getType() == TypeUtilisation.DOUANIER && utilisation.circuitTresor()) {
+            assertActeurCircuitTresorDouane(to, role);
+            return;
         }
 
         if (utilisation.getType() == TypeUtilisation.DOUANIER) {
@@ -2336,6 +2562,34 @@ public class UtilisationCreditOperations {
     }
 
     /**
+     * Circuit « Trésor », douane : la DGTCP instruit seule. La Douane n'intervient que sur demande,
+     * par {@link #corrigerParDgd}, qui ne passe pas par cette porte.
+     */
+    private void assertActeurCircuitTresorDouane(StatutUtilisation to, Role role) {
+        switch (to) {
+            case EN_VERIFICATION, VISE, QUITTANCES_ENREGISTREES, LIQUIDEE, TRANSMISE_AU_PRESIDENT, REJETEE -> {
+                if (role != Role.DGTCP) {
+                    throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                            "Le Trésor instruit seul ce dossier : cette étape revient à la DGTCP");
+                }
+            }
+            case CERTIFICAT_EMIS -> assertPeutEmettreCertificat(role);
+            case CHEQUE_SAISI -> {
+                if (role != Role.ENTREPRISE && role != Role.COMMISSION_RELAIS) {
+                    throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, "Seule l'entreprise peut effectuer cette action");
+                }
+            }
+            case CLOTUREE -> {
+                if (role != Role.DGTCP && role != Role.ADMIN_SI) {
+                    throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, "La clôture d'une utilisation revient à la DGTCP");
+                }
+            }
+            default -> throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Étape absente du circuit Trésor : " + to);
+        }
+    }
+
+    /**
      * Porte de rôle de l'émission du certificat d'utilisation, commune aux deux branches.
      *
      * <p>{@code ADMIN_SI} est admis ici pour la seule route de substitution
@@ -2363,6 +2617,9 @@ public class UtilisationCreditOperations {
                 .motifModificationPresident(u.getMotifModificationPresident())
                 .dateModificationPresident(u.getDateModificationPresident())
                 .creditDebite(u.creditDebite())
+                .circuitTresor(u.circuitTresor())
+                .motifCorrectionDgd(u.getMotifCorrectionDgd())
+                .dateDemandeCorrectionDgd(u.getDateDemandeCorrectionDgd())
                 // Portes par la classe mere : les deux branches ont un certificat d'utilisation.
                 .numeroCertificatUtilisation(u.getNumeroCertificatUtilisation())
                 .dateCertificatUtilisation(u.getDateCertificatUtilisation())

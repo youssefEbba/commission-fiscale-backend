@@ -134,7 +134,50 @@ class EtapesUtilisationTest {
         assertThat(EtapesUtilisation.intervientDansLeCircuit(Role.DGTCP)).isTrue();
     }
 
+    @Test
+    void leCircuitTresor_neReclameQueDesActionsPossibles() {
+        for (TypeUtilisation type : TypeUtilisation.values()) {
+            for (StatutUtilisation statut : StatutUtilisation.values()) {
+                if (!attendUnRoleCircuitTresor(type, statut)) {
+                    continue;
+                }
+                assertThat(aUneSuite(statut)).as("circuit Trésor, %s / %s sans suite", type, statut).isTrue();
+                assertThat(EtapesUtilisation.action(type, statut, true))
+                        .as("libellé d'action, circuit Trésor, %s / %s", type, statut)
+                        .isNotBlank()
+                        .isNotEqualTo("Traiter l'utilisation");
+            }
+        }
+    }
+
+    @Test
+    void leCircuitTresor_nAttendLaDouaneQueSurDemandeEtJamaisLaDgi() {
+        // Notes du client : la DGTCP instruit seule ; la Douane ne corrige que si le Trésor le lui
+        // demande, et la DGI est seulement informée.
+        assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGD, true))
+                .containsExactly(StatutUtilisation.EN_CORRECTION_DGD);
+        assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.TVA_INTERIEURE, Role.DGI, true))
+                .isEmpty();
+        assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGTCP, true))
+                .contains(StatutUtilisation.DEMANDEE, StatutUtilisation.EN_VERIFICATION);
+        assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.TVA_INTERIEURE, Role.DGTCP, true))
+                .contains(StatutUtilisation.VALIDEE);
+        // L'ancien circuit est intact.
+        assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGD))
+                .contains(StatutUtilisation.DEMANDEE)
+                .doesNotContain(StatutUtilisation.EN_CORRECTION_DGD);
+    }
+
     // ── sondes du circuit réel ─────────────────────────────────────────────────────────────────
+
+    private boolean attendUnRoleCircuitTresor(TypeUtilisation type, StatutUtilisation statut) {
+        for (Role role : Role.values()) {
+            if (EtapesUtilisation.statutsAttendantLeRole(type, role, true).contains(statut)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /** Vrai si le circuit permet d'avancer depuis ce statut, autrement que par une issue. */
     private boolean aUneSuite(StatutUtilisation depuis) {

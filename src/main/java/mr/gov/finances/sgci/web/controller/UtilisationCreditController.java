@@ -179,9 +179,51 @@ public class UtilisationCreditController {
     @PreAuthorize("hasAuthority('utilisation.douane.dgtcp.transmettre.president')")
     public UtilisationCreditDto transmettreAuPresident(
             @PathVariable Long id,
+            // Circuit « Trésor » : le certificat d'utilisation généré par la DGTCP, à signer.
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) throws IOException {
+        return service.transmettreAuPresident(id, file, user);
+    }
+
+    /**
+     * Circuit « Trésor » : la DGTCP demande à la Douane de corriger le bulletin (droits
+     * complémentaires). Corps : {@code {"motif": "..."}}. Statut résultant : EN_CORRECTION_DGD.
+     */
+    @PostMapping("/{id}/correction-dgd/demande")
+    @PreAuthorize("hasAuthority('utilisation.douane.dgtcp.correction.demander')")
+    public UtilisationCreditDto demanderCorrectionDgd(
+            @PathVariable Long id,
+            @RequestBody java.util.Map<String, String> body,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return service.transmettreAuPresident(id, user);
+        return service.demanderCorrectionDgd(id, body != null ? body.get("motif") : null, user);
+    }
+
+    /**
+     * Circuit « Trésor » : la Douane corrige le bulletin et le renvoie au Trésor. Même format que le
+     * visa : {@code decisions} (JSON) et {@code file} (bulletin annoté, obligatoire).
+     * Statut résultant : EN_VERIFICATION.
+     */
+    @PostMapping(value = "/{id}/correction-dgd", consumes = "multipart/form-data")
+    @PreAuthorize("hasAuthority('utilisation.douane.dgd.correction')")
+    public UtilisationCreditDto corrigerParDgd(
+            @PathVariable Long id,
+            @RequestParam("decisions") String decisionsJson,
+            @RequestParam(value = "file", required = false) MultipartFile file,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) throws IOException {
+        return service.corrigerParDgd(id, decisionsJson, file, user);
+    }
+
+    /** Circuit « Trésor » : la DGTCP valide la liquidation du bulletin. Statut résultant : VISE. */
+    @PostMapping("/{id}/validation-tresor")
+    @PreAuthorize("hasAnyAuthority('utilisation.douane.dgtcp.correction.demander', 'utilisation.douane.dgtcp.transmettre.president')")
+    public UtilisationCreditDto validerLiquidationTresor(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return service.validerLiquidationTresor(id, user);
     }
 
     /**
@@ -223,7 +265,7 @@ public class UtilisationCreditController {
      * premier dépôt, facultatif ensuite. Statut résultant : QUITTANCE_DGI_ENREGISTREE.
      */
     @PostMapping(value = "/{id}/quittance-dgi", consumes = "multipart/form-data")
-    @PreAuthorize("hasAnyAuthority('utilisation.interieur.dgi.quittance', 'utilisation.admin_override')")
+    @PreAuthorize("hasAnyAuthority('utilisation.interieur.dgi.quittance', 'utilisation.interieur.dgtcp.quittance', 'utilisation.admin_override')")
     public UtilisationCreditDto deposerQuittanceDgi(
             @PathVariable Long id,
             @RequestParam("numeroQuittance") String numeroQuittance,
@@ -290,7 +332,8 @@ public class UtilisationCreditController {
      * le statut : télécharger le modèle ne doit rien émettre (anomalie A34).
      */
     @PostMapping("/{id}/certificat-utilisation/numero")
-    @PreAuthorize("hasAuthority('utilisation.president.certificat.emettre')")
+    // La DGTCP réserve le numéro dans le circuit « Trésor », où elle génère le certificat.
+    @PreAuthorize("hasAnyAuthority('utilisation.president.certificat.emettre', 'utilisation.douane.dgtcp.transmettre.president')")
     public UtilisationCreditDto reserverNumeroCertificatUtilisation(
             @PathVariable Long id,
             @AuthenticationPrincipal AuthenticatedUser user

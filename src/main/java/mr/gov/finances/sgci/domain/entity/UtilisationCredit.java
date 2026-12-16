@@ -60,6 +60,29 @@ public abstract class UtilisationCredit {
     }
 
     /**
+     * {@code TRUE} : dossier instruit selon le circuit « Trésor » (notes du client, décembre 2026).
+     * La DGTCP instruit seule ; la Douane n'intervient qu'à sa demande (droits complémentaires) ; la
+     * DGTCP saisit les quittances, débite le crédit, génère le certificat d'utilisation et transmet
+     * le tout au Président, dont la signature rend les pièces visibles à l'entreprise.
+     *
+     * <p>Posé au dépôt. {@code null} ou {@code FALSE} : dossier déposé avant ce circuit, qui finit
+     * selon l'ancien (contrôle DGD, envoi au Trésor, quittance DGI déposée par la DGI).
+     */
+    @Column(name = "circuit_tresor")
+    private Boolean circuitTresor;
+
+    public boolean circuitTresor() {
+        return Boolean.TRUE.equals(circuitTresor);
+    }
+
+    /** Circuit « Trésor » : motif de la dernière demande de correction adressée par la DGTCP à la Douane. */
+    @Column(name = "motif_correction_dgd", length = 1000)
+    private String motifCorrectionDgd;
+
+    @Column(name = "date_demande_correction_dgd")
+    private Instant dateDemandeCorrectionDgd;
+
+    /**
      * Numéro du certificat d'utilisation ({@code CU-001/2026}), attribué une seule fois par le
      * Président à l'émission. Porté par la classe mère : les deux branches en ont un, la douane
      * comme la TVA intérieure. Héritage SINGLE_TABLE, donc même colonne physique qu'avant.

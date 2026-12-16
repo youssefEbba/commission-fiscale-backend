@@ -60,14 +60,15 @@ public class VisibiliteDocumentService {
         if (acteurVoitTout(role)) {
             return documents;
         }
-        if (OuvertureDocumentsPolicy.ouvertesPour(processus, statutDuDossier)) {
-            return documents;
-        }
-        Map<String, SensDocument> sens = sensParCode(processus);
+        boolean ouvertes = OuvertureDocumentsPolicy.ouvertesPour(processus, statutDuDossier);
+        Map<String, SensDocument> sens = ouvertes ? Map.of() : sensParCode(processus);
         List<T> out = new ArrayList<>(documents.size());
         for (T document : documents) {
             String code = codeDe.apply(document);
-            if (sens.getOrDefault(code, SensDocument.ENTREE) != SensDocument.SORTIE) {
+            if (pieceInterne(code)) {
+                continue;
+            }
+            if (ouvertes || sens.getOrDefault(code, SensDocument.ENTREE) != SensDocument.SORTIE) {
                 out.add(document);
             }
         }
@@ -83,11 +84,23 @@ public class VisibiliteDocumentService {
         if (acteurVoitTout(role)) {
             return true;
         }
+        if (pieceInterne(codeDocument)) {
+            return false;
+        }
         if (OuvertureDocumentsPolicy.ouvertesPour(processus, statutDuDossier)) {
             return true;
         }
         return sensParCode(processus).getOrDefault(codeDocument, SensDocument.ENTREE)
                 != SensDocument.SORTIE;
+    }
+
+    /**
+     * Pièce de travail de l'administration, jamais communiquée au déposant, même dossier terminé :
+     * la version « à signer » d'un certificat, préparée par le Trésor. L'entreprise ne reçoit que la
+     * version signée par le Président.
+     */
+    public static boolean pieceInterne(String codeDocument) {
+        return codeDocument != null && codeDocument.endsWith("_A_SIGNER");
     }
 
     /**

@@ -29,4 +29,22 @@ public class UtilisationCircuitDgdService {
         return operations.transmettreAuPresident(id, user);
     }
 
+    public UtilisationCreditDto transmettreAuPresident(Long id, MultipartFile certificatASigner,
+                                                       AuthenticatedUser user) throws IOException {
+        return operations.transmettreAuPresident(id, certificatASigner, user);
+    }
+
+    public UtilisationCreditDto demanderCorrectionDgd(Long id, String motif, AuthenticatedUser user) {
+        return operations.demanderCorrectionDgd(id, motif, user);
+    }
+
+    public UtilisationCreditDto corrigerParDgd(Long id, String decisionsJson, MultipartFile file,
+                                               AuthenticatedUser user) throws IOException {
+        return operations.corrigerParDgd(id, decisionsJson, file, user);
+    }
+
+    public UtilisationCreditDto validerLiquidationTresor(Long id, AuthenticatedUser user) {
+        return operations.validerLiquidationTresor(id, user);
+    }
+
 }

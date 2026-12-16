@@ -68,6 +68,8 @@ public final class LibellesTypeDocument {
             Map.entry("DECISION_COMMISSION", "Décision de la Commission"),
             Map.entry("LISTE_CREDITS_A_CLOTURER", "Liste des crédits à clôturer"),
             Map.entry("CERTIFICAT_UTILISATION", "Certificat d'utilisation"),
+            Map.entry("CERTIFICAT_CREDIT_A_SIGNER", "Certificat de crédit à signer"),
+            Map.entry("CERTIFICAT_UTILISATION_A_SIGNER", "Certificat d'utilisation à signer"),
             Map.entry("RECU_DEPOT", "Reçu de dépôt"),
             Map.entry("PIECE_IDENTITE", "Pièce d'identité"),
             Map.entry("MANDAT_REPRESENTATION", "Mandat de représentation"),

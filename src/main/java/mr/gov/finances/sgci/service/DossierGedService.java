@@ -335,7 +335,8 @@ public class DossierGedService {
             documentUtilisationCreditRepository.findByUtilisationCreditId(u.getId())
                     .stream()
                     .filter(d -> visibiliteDocumentService.visiblePour(
-                            VisibiliteDocumentService.processusDe(u), d.getCodeDocument(), u.getStatut(), role))
+                            VisibiliteDocumentService.processusDe(u), d.getCodeDocument(),
+                            mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy.etat(u), role))
                     .map(this::toDocumentDto)
                     .forEach(docs::add);
         }

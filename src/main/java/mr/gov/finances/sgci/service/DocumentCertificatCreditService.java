@@ -228,6 +228,13 @@ public class DocumentCertificatCreditService {
      * apportée par le demandeur ni par les directions.
      */
     private static void assertDeposableParLActeur(String codeDocument, AuthenticatedUser user) {
+        if (DocumentDepotPolicy.MISE_EN_PLACE_CODES_DU_TRESOR.contains(codeDocument)) {
+            if (user == null || (user.getRole() != Role.DGTCP && user.getRole() != Role.ADMIN_SI)) {
+                throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                        "Le certificat à signer est préparé et déposé par la DGTCP");
+            }
+            return;
+        }
         if (user == null || user.getRole() == null
                 || DocumentDepotPolicy.estRecuDeDepot(codeDocument)
                 || DocumentDepotPolicy.deposableParLeDemandeur(ProcessusDocument.MISE_EN_PLACE_CI, codeDocument)) {

@@ -90,6 +90,7 @@ public class CertificatCreditService {
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
     private final GroupementService groupementService;
     private final mr.gov.finances.sgci.repository.AvenantRepository avenantRepository;
+    private final mr.gov.finances.sgci.domain.circuit.CircuitTresorActivation circuitTresorActivation;
 
     @Transactional(readOnly = true)
     public List<CertificatCreditDto> findAll(AuthenticatedUser user) {
@@ -563,6 +564,8 @@ public class CertificatCreditService {
                 .soldeCordon(soldeCordon)
                 .soldeTVA(soldeTVA)
                 .statut(initialStatut)
+                // Déposé maintenant : le circuit « Trésor » s'applique. Un brouillon le recevra à sa soumission.
+                .circuitTresor(brouillon ? null : circuitTresorActivation.marqueurDepot())
                 .entreprise(entreprise)
                 .demandeCorrection(demandeCorrection)
                 .build();
@@ -572,6 +575,11 @@ public class CertificatCreditService {
 
         CertificatCreditDto result = toDto(entity);
         auditService.log(AuditAction.CREATE, "CertificatCredit", String.valueOf(entity.getId()), result);
+        // Circuit « Trésor » : les membres sont informés du dépôt (l'ancien circuit ne notifie qu'à
+        // la prise en charge, faite par les directions qui visent).
+        if (entity.circuitTresor()) {
+            notifyCertificat(entity, StatutCertificat.ENVOYEE);
+        }
         return result;
     }
 
@@ -612,6 +620,8 @@ public class CertificatCreditService {
                 documentService.findActiveDocumentTypes(entity.getId()));
         workflow.validateTransition(StatutCertificat.BROUILLON, StatutCertificat.ENVOYEE);
         entity.setStatut(StatutCertificat.ENVOYEE);
+        // Tout dépôt suit désormais le circuit « Trésor » ; seuls les dossiers déjà déposés gardent l'ancien.
+        entity.setCircuitTresor(circuitTresorActivation.marqueurDepot());
         // Déposé maintenant : la date du brouillon n'est pas celle du dépôt (récépissé, reporting).
         entity.setDateEmission(java.time.Instant.now());
         entity = repository.save(entity);
@@ -731,6 +741,10 @@ public class CertificatCreditService {
             entity.setTaxesConsommation(request.getTaxesConsommation());
         }
         if (request.getTvaImportationDouane() != null) {
+            // Sans utilisation (garde ci-dessus), le quota restant et l'accord ne font qu'un. Le
+            // récapitulatif et les états lisent l'accord : n'écrire que le restant laissait (d)
+            // inchangé partout ailleurs, et l'égalité du cordon se vérifiait avec l'ancienne valeur.
+            entity.setTvaImportationDouaneAccordee(request.getTvaImportationDouane());
             entity.setTvaImportationDouane(request.getTvaImportationDouane());
         }
         if (request.getMontantMarcheHt() != null) {
@@ -758,14 +772,19 @@ public class CertificatCreditService {
         return result;
     }
 
-    /** La correction touche-t-elle l'une des lignes liées par les deux égalités du récapitulatif ? */
+    /**
+     * La correction touche-t-elle l'une des lignes liées par les deux égalités du récapitulatif ?
+     * (g) en fait partie (TVA intérieure = g − d) : sans lui, le corriger seul passait sans contrôle.
+     * L'écran de correction reprend cette liste pour vérifier les égalités avant l'envoi.
+     */
     private static boolean toucheLeRecapitulatif(AdminCorrectionCertificatRequest request) {
         return request.getMontantCordon() != null
                 || request.getMontantTVAInterieure() != null
                 || request.getValeurDouaneFournitures() != null
                 || request.getDroitsEtTaxesDouaneHorsTva() != null
                 || request.getTaxesConsommation() != null
-                || request.getTvaImportationDouane() != null;
+                || request.getTvaImportationDouane() != null
+                || request.getTvaCollecteeTravaux() != null;
     }
 
     /** Au moins une utilisation s'adosse-t-elle à ce certificat ? */
@@ -966,6 +985,64 @@ public class CertificatCreditService {
         repository.delete(entity);
     }
 
+    /**
+     * Circuit « Trésor » : la DGTCP ouvre le crédit, dépose le certificat qu'elle a généré et le
+     * transmet au Président pour signature.
+     *
+     * <p>« Ouvrir » arrête les montants et pose les soldes ; le crédit ne devient utilisable qu'à la
+     * signature du Président ({@code OUVERT}), qui pose aussi la date de mise en place. Le certificat
+     * déposé ici est la version à signer : pièce interne, jamais montrée à l'entreprise.
+     *
+     * <p>Statut résultant : {@link StatutCertificat#EN_VALIDATION_PRESIDENT}.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CertificatCreditDto ouvrirEtTransmettre(Long id, org.springframework.web.multipart.MultipartFile certificatASigner,
+                                                   AuthenticatedUser user) throws java.io.IOException {
+        if (user == null || user.getRole() != Role.DGTCP) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "Seule la DGTCP ouvre le crédit et transmet le certificat au Président");
+        }
+        CertificatCredit entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
+        if (!entity.circuitTresor()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Ce dossier a été déposé avant le circuit Trésor : il suit l'ancien circuit (visas DGI, DGD et DGTCP)");
+        }
+        // Idempotence : un double clic ne doit pas produire un 409.
+        if (entity.getStatut() == StatutCertificat.EN_VALIDATION_PRESIDENT) {
+            return toDto(entity);
+        }
+        if (entity.getStatut() != StatutCertificat.EN_CONTROLE && entity.getStatut() != StatutCertificat.A_RECONTROLER) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Le dossier doit être pris en charge par la DGTCP (en contrôle). Statut actuel : " + entity.getStatut());
+        }
+        boolean rejetOuvert = !decisionCertificatCreditRepository.findByCertificatCreditIdAndDecisionAndRejetTempStatus(
+                id, mr.gov.finances.sgci.domain.enums.DecisionCorrectionType.REJET_TEMP,
+                mr.gov.finances.sgci.domain.enums.RejetTempStatus.OUVERT).isEmpty();
+        if (rejetOuvert) {
+            throw ApiException.conflict(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Une demande de pièce est encore ouverte : le crédit ne peut pas être ouvert avant sa résolution");
+        }
+        assertMontantsRenseignes(entity);
+        if (certificatASigner == null || certificatASigner.isEmpty()) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Le certificat généré par le Trésor est obligatoire à la transmission");
+        }
+
+        documentService.upload(id, "CERTIFICAT_CREDIT_A_SIGNER", null, certificatASigner, user);
+
+        workflow.validateTransition(entity.getStatut(), StatutCertificat.EN_VALIDATION_PRESIDENT);
+        entity.setStatut(StatutCertificat.EN_VALIDATION_PRESIDENT);
+        entity = repository.save(entity);
+
+        CertificatCreditDto result = toDto(entity);
+        auditService.log(AuditAction.UPDATE, "CertificatCredit", String.valueOf(id),
+                java.util.Map.of("evenement", "Crédit ouvert par le Trésor, certificat transmis au Président",
+                        "statut", StatutCertificat.EN_VALIDATION_PRESIDENT.name()));
+        workflowNotificationHelper.certificatStatut(entity, StatutCertificat.EN_VALIDATION_PRESIDENT.name(), user, null);
+        return result;
+    }
+
     @Transactional
     public CertificatCreditDto updateStatut(Long id, StatutCertificat statut, AuthenticatedUser user) {
         CertificatCredit entity = repository.findById(id).orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
@@ -1052,6 +1129,10 @@ public class CertificatCreditService {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, "Seul DGTCP peut renseigner les montants");
         }
         CertificatCredit entity = repository.findById(id).orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
+        if (entity.circuitTresor() && entity.getStatut() == StatutCertificat.EN_VALIDATION_PRESIDENT) {
+            throw ApiException.conflict(ApiErrorCode.DEMANDE_NON_EDITABLE,
+                    "Les montants sont arrêtés : le crédit a été ouvert et le certificat transmis au Président");
+        }
         applyMontants(entity, request);
         entity = repository.save(entity);
         CertificatCreditDto result = toDto(entity);
@@ -1331,6 +1412,11 @@ public class CertificatCreditService {
                             + "dédié (proposition puis approbation), qui vérifie l'éligibilité du crédit.");
         }
 
+        if (to == StatutCertificat.EN_CONTROLE && entity.circuitTresor() && role != Role.DGTCP) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "Le Trésor instruit seul ce dossier : la prise en charge revient à la DGTCP");
+        }
+
         if (to == StatutCertificat.EN_CONTROLE) {
             if (role != Role.DGI && role != Role.DGD && role != Role.DGTCP) {
                 throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
@@ -1357,17 +1443,8 @@ public class CertificatCreditService {
             }
         }
 
+        // L'entreprise n'annule pas la demande de mise en place : elle ne la dépose pas.
         if (to == StatutCertificat.ANNULE) {
-            if (role == Role.ENTREPRISE) {
-                mr.gov.finances.sgci.domain.entity.Utilisateur u = utilisateurRepository.findById(user.getUserId())
-                        .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Utilisateur non trouvé"));
-                Long myEnt = effectiveIdentityService.resolveEntrepriseId(user, u);
-                if (myEnt == null || entity.getEntreprise() == null
-                        || !entity.getEntreprise().getId().equals(myEnt)) {
-                    throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED, "Annulation réservée au titulaire du certificat");
-                }
-                return;
-            }
             if (role != Role.AUTORITE_CONTRACTANTE && role != Role.AUTORITE_UPM
                     && role != Role.AUTORITE_UEP && role != Role.PRESIDENT) {
                 throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Rôle non autorisé à annuler le certificat");
@@ -1467,6 +1544,7 @@ public class CertificatCreditService {
                 .creditInterieurNetRecap(creditInterieurNetRecap)
                 .totalCreditImpotRecap(totalCreditImpotRecap)
                 .statut(c.getStatut())
+                .circuitTresor(c.circuitTresor())
                 .entrepriseId(e != null ? e.getId() : null)
                 .entrepriseRaisonSociale(e != null ? e.getRaisonSociale() : null)
                 .demandeCorrectionId(demandeCorrectionId)
