@@ -25,6 +25,9 @@ public interface CertificatCreditRepository extends JpaRepository<CertificatCred
     /** Certificats non annulés pour cette demande (unicité mise en place). */
     long countByDemandeCorrectionIdAndStatutNot(Long demandeCorrectionId, StatutCertificat statut);
 
+    /** Crédits d'une demande qui ne sont pas dans l'un des statuts donnés (clôture du marché). */
+    long countByDemandeCorrectionIdAndStatutNotIn(Long demandeCorrectionId, java.util.Collection<StatutCertificat> statuts);
+
     /** Autres certificats non annulés pour la même demande (exclut le certificat en cours d’édition / soumission). */
     long countByDemandeCorrectionIdAndStatutNotAndIdNot(Long demandeCorrectionId, StatutCertificat statut, Long excludeCertificatId);
     List<CertificatCredit> findByStatutOrderByDateEmissionDescIdDesc(StatutCertificat statut);

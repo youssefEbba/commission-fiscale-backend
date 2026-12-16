@@ -14,4 +14,7 @@ public interface RolePermissionRepository extends JpaRepository<RolePermission, 
     List<RolePermission> findByRole(Role role);
     Optional<RolePermission> findByRoleAndPermission(Role role, Permission permission);
     void deleteByRoleAndPermission(Role role, Permission permission);
+
+    /** Retire le droit de tous les rôles ; rend le nombre de liaisons supprimées. */
+    long deleteByPermission(Permission permission);
 }

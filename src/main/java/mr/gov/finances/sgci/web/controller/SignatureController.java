@@ -62,13 +62,16 @@ public class SignatureController {
      */
     @GetMapping("/active")
     @PreAuthorize("isAuthenticated()")
-    public SignatureDto getActive(
+    public ResponseEntity<SignatureDto> getActive(
             @RequestParam Role role,
             @RequestParam(required = false) Long utilisateurId,
             @RequestParam(required = false) TypeEmpreinte type,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return service.getActive(type, role, utilisateurId, user);
+        // 204 quand aucune empreinte n'est active : c'est un état normal, pas une ressource introuvable.
+        return service.getActive(type, role, utilisateurId, user)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     /**

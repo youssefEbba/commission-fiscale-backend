@@ -87,7 +87,7 @@ public class DocumentDownloadController {
         }
         // Le dossier est bien le sien ; reste à savoir si cette pièce-là lui est communicable.
         if (!visibiliteDocumentService.visiblePour(VisibiliteDocumentService.processusDe(utilisation), doc.getCodeDocument(),
-                utilisation != null ? utilisation.getStatut() : null, role)) {
+                mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy.etat(utilisation), role)) {
             throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED,
                     "Pièce produite par l'administration : elle sera communicable à une étape ultérieure du dossier");
         }

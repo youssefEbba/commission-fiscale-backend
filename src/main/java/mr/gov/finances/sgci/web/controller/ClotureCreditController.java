@@ -90,6 +90,14 @@ public class ClotureCreditController {
         return service.rejeterParPresident(id, user);
     }
 
+    /** Retrait par la DGTCP d'une proposition que le Président n'a pas encore tranchée. */
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('cloture.prepare')")
+    public void retirerProposition(@PathVariable Long id, @AuthenticationPrincipal AuthenticatedUser user) {
+        service.retirerProposition(id, user);
+    }
+
     @PostMapping("/{id}/finaliser")
     @PreAuthorize("hasAuthority('cloture.prepare')")
     public ClotureCreditDto finaliser(@PathVariable Long id, @AuthenticationPrincipal AuthenticatedUser user) {

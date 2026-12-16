@@ -113,6 +113,12 @@ public class DecisionUtilisationCreditService {
 
         UtilisationCredit utilisation = utilisationRepository.findById(utilisationCreditId)
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Utilisation de crédit non trouvée: " + utilisationCreditId));
+        if (utilisation.circuitTresor() && role != Role.DGTCP) {
+            // Circuit « Trésor » : les autres membres sont notifiés ; la Douane n'intervient que sur
+            // demande de correction du Trésor.
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "Le Trésor instruit seul ce dossier : " + role + " en est informé, sans décision à poser");
+        }
 
         Set<StatutUtilisation> decisionInterdits = EnumSet.of(
                 StatutUtilisation.LIQUIDEE,

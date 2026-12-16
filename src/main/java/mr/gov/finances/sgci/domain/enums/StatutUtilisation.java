@@ -7,6 +7,12 @@ public enum StatutUtilisation {
     INCOMPLETE,
     A_RECONTROLER,
     EN_VERIFICATION,
+    /**
+     * Circuit « Trésor », douane : la DGTCP a demandé une correction à la Douane (droits
+     * complémentaires). La DGD corrige les lignes du bulletin, joint le bulletin annoté et renvoie
+     * le dossier à la DGTCP, qui le retrouve en {@link #EN_VERIFICATION}.
+     */
+    EN_CORRECTION_DGD,
     VISE,
     /** DGD a renseigné les montants AU_CI / A_PAYER sur les lignes du bulletin. */
     EN_CONTROLE_DGD,

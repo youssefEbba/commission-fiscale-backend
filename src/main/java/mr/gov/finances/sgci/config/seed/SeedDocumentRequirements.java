@@ -26,11 +26,11 @@ public class SeedDocumentRequirements {
                 "OFFRE_FISCALE_CORRIGEE", "OFFRE_CORRIGEE", "CREDIT_INTERIEUR", "CREDIT_EXTERIEUR",
                 "LETTRE_ADOPTION", "FEUILLE_EVALUATION_SIGNEE");
         marquerSorties(ProcessusDocument.MISE_EN_PLACE_CI,
-                "CERTIFICAT_CREDIT_IMPOTS");
+                "CERTIFICAT_CREDIT_IMPOTS", "CERTIFICAT_CREDIT_A_SIGNER");
         marquerSorties(ProcessusDocument.UTILISATION_CI_DOUANE,
-                "BULLETIN_ANNOTE", "QUITTANCE_TRESOR", "CERTIFICAT_UTILISATION");
+                "BULLETIN_ANNOTE", "QUITTANCE_TRESOR", "CERTIFICAT_UTILISATION", "CERTIFICAT_UTILISATION_A_SIGNER");
         marquerSorties(ProcessusDocument.UTILISATION_CI_TVA_INTERIEURE,
-                "QUITTANCE_DGI", "CERTIFICAT_UTILISATION");
+                "QUITTANCE_DGI", "CERTIFICAT_UTILISATION", "CERTIFICAT_UTILISATION_A_SIGNER");
         marquerSorties(ProcessusDocument.MODIFICATION_CI,
                 "DECISION_COMMISSION");
     }
@@ -142,6 +142,19 @@ public class SeedDocumentRequirements {
         seedDocReq(ProcessusDocument.UTILISATION_CI_DOUANE, "QUITTANCE_TRESOR", false,
                 EnumSet.of(TypeFichierAutorise.PDF, TypeFichierAutorise.IMAGE),
                 "Quittance du Trésor", 11);
+
+        // Circuit « Trésor » (décembre 2026) : la DGTCP génère le certificat, le dépose ici, et le
+        // Président signe à partir de cette pièce. Pièces de sortie (marquées plus bas) : jamais
+        // montrées à l'entreprise, qui ne reçoit que la version signée.
+        seedDocReq(ProcessusDocument.MISE_EN_PLACE_CI, "CERTIFICAT_CREDIT_A_SIGNER", false,
+                EnumSet.of(TypeFichierAutorise.PDF),
+                "Certificat de crédit d'impôt préparé par le Trésor, à signer", 7);
+        seedDocReq(ProcessusDocument.UTILISATION_CI_DOUANE, "CERTIFICAT_UTILISATION_A_SIGNER", false,
+                EnumSet.of(TypeFichierAutorise.PDF),
+                "Certificat d'utilisation préparé par le Trésor, à signer", 12);
+        seedDocReq(ProcessusDocument.UTILISATION_CI_TVA_INTERIEURE, "CERTIFICAT_UTILISATION_A_SIGNER", false,
+                EnumSet.of(TypeFichierAutorise.PDF),
+                "Certificat d'utilisation préparé par le Trésor, à signer", 6);
 
         seedDocReq(ProcessusDocument.UTILISATION_CI_TVA_INTERIEURE, "FACTURE", false,
                 all, "Facture fournisseur", 1);

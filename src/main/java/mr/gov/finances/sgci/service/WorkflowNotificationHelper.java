@@ -152,6 +152,10 @@ public class WorkflowNotificationHelper {
         if ("ENVOYEE".equals(statut)) {
             event = WorkflowEventCode.CERTIFICAT_SOUMIS;
         }
+        if (c.circuitTresor()) {
+            certificatStatutCircuitTresor(c, statut, actor, event);
+            return;
+        }
         List<Role> roles = "ENVOYEE".equals(statut) || "EN_CONTROLE".equals(statut)
                 ? new ArrayList<>(visaRequirementResolver.requiredRolesForCertificat(c)) : List.of();
         dispatcher.dispatch(event, WorkflowNotificationContext.builder()
@@ -162,6 +166,68 @@ public class WorkflowNotificationHelper {
                 .newStatus(statut)
                 .entrepriseId(c.getEntreprise() != null ? c.getEntreprise().getId() : null)
                 .roleRecipients(roles)
+                .build());
+    }
+
+    /** Les membres de la Commission informés du dépôt et de l'issue d'un dossier du circuit « Trésor ». */
+    private static final List<Role> MEMBRES_INFORMES = List.of(Role.DGD, Role.DGI, Role.DGB, Role.DGTCP);
+
+    /** Au dépôt, la DGTCP n'est pas « informée » : c'est elle qui instruit (voir {@link #signalerAuTresor}). */
+    private static final List<Role> MEMBRES_INFORMES_DU_DEPOT = List.of(Role.DGD, Role.DGI, Role.DGB);
+
+    /**
+     * Circuit « Trésor » : les membres reçoivent le dossier sous forme de notification seulement,
+     * au dépôt et à la signature ; entre les deux, seul l'acteur suivant est prévenu.
+     */
+    private void certificatStatutCircuitTresor(CertificatCredit c, String statut, AuthenticatedUser actor,
+                                               WorkflowEventCode event) {
+        String dossier = ref(c.getReference(), c.getNumero());
+        List<Role> roles;
+        String message = null;
+        switch (statut) {
+            case "ENVOYEE" -> {
+                roles = MEMBRES_INFORMES_DU_DEPOT;
+                message = "Pour information : mise en place " + dossier + " déposée, instruite par le Trésor";
+            }
+            case "EN_VALIDATION_PRESIDENT" -> {
+                roles = List.of(Role.PRESIDENT);
+                message = "Crédit " + dossier + " ouvert par le Trésor : certificat à signer";
+            }
+            case "OUVERT" -> {
+                roles = MEMBRES_INFORMES;
+                message = "Pour information : certificat " + dossier + " signé par le Président, crédit ouvert";
+            }
+            default -> roles = List.of();
+        }
+        // Transmis au Président : le message s'adresse au signataire, et le crédit n'est pas encore
+        // utilisable ; l'entreprise l'apprend à l'ouverture.
+        boolean informerEntreprise = !"EN_VALIDATION_PRESIDENT".equals(statut);
+        dispatcher.dispatch(event, WorkflowNotificationContext.builder()
+                .entityType("CertificatCredit")
+                .entityId(c.getId())
+                .dossierLabel(dossier)
+                .actor(actor)
+                .newStatus(statut)
+                .entrepriseId(informerEntreprise && c.getEntreprise() != null ? c.getEntreprise().getId() : null)
+                .roleRecipients(roles)
+                .messageOverride(message)
+                .build());
+        if ("ENVOYEE".equals(statut)) {
+            signalerAuTresor(event, "CertificatCredit", c.getId(), dossier, actor, statut, "Mise en place " + dossier);
+        }
+    }
+
+    /** Circuit « Trésor » : au dépôt, la DGTCP reçoit le dossier comme une tâche, pas comme une information. */
+    private void signalerAuTresor(WorkflowEventCode event, String entityType, Long entityId, String dossier,
+                                  AuthenticatedUser actor, String statut, String libelle) {
+        dispatcher.dispatch(event, WorkflowNotificationContext.builder()
+                .entityType(entityType)
+                .entityId(entityId)
+                .dossierLabel(dossier)
+                .actor(actor)
+                .newStatus(statut)
+                .roleRecipients(List.of(Role.DGTCP))
+                .messageOverride(libelle + " déposée : à prendre en charge par le Trésor")
                 .build());
     }
 
@@ -215,29 +281,107 @@ public class WorkflowNotificationHelper {
                 .build());
     }
 
+    /**
+     * Le type d'une utilisation tout juste créée n'est pas encore lu : la colonne {@code type_utilisation}
+     * est le discriminant, alimenté par la base. La classe, elle, est connue dès la création — sans
+     * quoi une demande douane déposée était annoncée comme TVA intérieure, à la DGTCP au lieu de la DGD.
+     */
+    private static boolean estDouane(UtilisationCredit u) {
+        return u instanceof mr.gov.finances.sgci.domain.entity.UtilisationDouaniere
+                || u.getType() == TypeUtilisation.DOUANIER;
+    }
+
     public void utilisationStatut(UtilisationCredit u, String statut, AuthenticatedUser actor, WorkflowEventCode eventOverride) {
         if (u == null) {
             return;
         }
-        boolean douane = u.getType() == TypeUtilisation.DOUANIER;
+        boolean douane = estDouane(u);
         WorkflowEventCode event = eventOverride != null ? eventOverride : mapUtilStatutEvent(douane, statut);
-        List<Role> roles = resolveUtilRoles(douane, statut);
+        List<Role> roles = u.circuitTresor()
+                ? resolveUtilRolesCircuitTresor(statut)
+                : resolveUtilRoles(douane, statut);
+        // Circuit « Trésor » : la transmission s'adresse au signataire, et les pièces restent
+        // fermées à l'entreprise jusqu'à la signature ; elle est informée à l'émission.
+        boolean informerEntreprise = !(u.circuitTresor() && "TRANSMISE_AU_PRESIDENT".equals(statut));
         dispatcher.dispatch(event, WorkflowNotificationContext.builder()
                 .entityType("UtilisationCredit")
                 .entityId(u.getId())
                 .dossierLabel(utilisationLabel(u))
                 .actor(actor)
                 .newStatus(statut)
-                .entrepriseId(u.getEntreprise() != null ? u.getEntreprise().getId() : null)
+                .entrepriseId(informerEntreprise && u.getEntreprise() != null ? u.getEntreprise().getId() : null)
                 .roleRecipients(roles)
+                .messageOverride(u.circuitTresor() ? messageUtilCircuitTresor(u, douane, statut) : null)
                 .build());
+        if (u.circuitTresor() && "DEMANDEE".equals(statut)) {
+            signalerAuTresor(event, "UtilisationCredit", u.getId(), utilisationLabel(u), actor, statut,
+                    (douane ? "Utilisation douane " : "Utilisation TVA intérieure ") + utilisationLabel(u));
+        }
+    }
+
+    /**
+     * Circuit « Trésor » : l'aller-retour avec la Douane. {@code demande} : la DGTCP sollicite la
+     * DGD ; sinon la DGD renvoie le bulletin corrigé à la DGTCP.
+     */
+    public void utilisationCorrectionDgd(UtilisationCredit u, AuthenticatedUser actor, boolean demande, String motif) {
+        if (u == null) {
+            return;
+        }
+        String dossier = utilisationLabel(u);
+        String message = demande
+                ? "Correction demandée par le Trésor — utilisation douane " + dossier
+                        + (motif != null && !motif.isBlank() ? " : " + motif.trim() : "")
+                : "Bulletin corrigé par la Douane et renvoyé au Trésor — utilisation douane " + dossier;
+        dispatcher.dispatch(WorkflowEventCode.UTIL_DOUANE_STATUT_CHANGE, WorkflowNotificationContext.builder()
+                .entityType("UtilisationCredit")
+                .entityId(u.getId())
+                .dossierLabel(dossier)
+                .actor(actor)
+                .newStatus(u.getStatut() != null ? u.getStatut().name() : null)
+                .roleRecipients(List.of(demande ? Role.DGD : Role.DGTCP))
+                .messageOverride(message)
+                .build());
+    }
+
+    /**
+     * Circuit « Trésor » : les membres sont informés du dépôt et de la signature ; la DGTCP agit
+     * seule entre les deux. L'aller-retour avec la Douane passe par {@link #utilisationCorrectionDgd}.
+     */
+    private List<Role> resolveUtilRolesCircuitTresor(String statut) {
+        if (statut == null) {
+            return List.of();
+        }
+        return switch (statut) {
+            case "DEMANDEE" -> MEMBRES_INFORMES_DU_DEPOT;
+            case "CERTIFICAT_EMIS" -> MEMBRES_INFORMES;
+            // Le chèque saisi, la DGTCP enregistre ses quittances.
+            case "CHEQUE_SAISI" -> List.of(Role.DGTCP);
+            case "TRANSMISE_AU_PRESIDENT" -> List.of(Role.PRESIDENT);
+            case "REJETEE" -> List.of(Role.DGTCP);
+            default -> List.of();
+        };
+    }
+
+    private String messageUtilCircuitTresor(UtilisationCredit u, boolean douane, String statut) {
+        String dossier = (douane ? "utilisation douane " : "utilisation TVA intérieure ") + utilisationLabel(u);
+        if (statut == null) {
+            return null;
+        }
+        return switch (statut) {
+            case "DEMANDEE" -> "Pour information : " + dossier + " déposée, instruite par le Trésor";
+            case "TRANSMISE_AU_PRESIDENT" ->
+                    "Certificat d'utilisation et quittances transmis par le Trésor, à signer — " + dossier;
+            case "CERTIFICAT_EMIS" ->
+                    "Pour information : certificat d'utilisation signé par le Président — " + dossier;
+            default -> null;
+        };
     }
 
     public void utilisationVisa(UtilisationCredit u, AuthenticatedUser actor, Role visaRole) {
         if (u == null) {
             return;
         }
-        boolean douane = u.getType() == TypeUtilisation.DOUANIER;
+        boolean douane = estDouane(u);
         WorkflowEventCode event = douane
                 ? WorkflowEventCode.UTIL_DOUANE_STATUT_CHANGE
                 : WorkflowEventCode.UTIL_TVA_STATUT_CHANGE;
@@ -257,7 +401,7 @@ public class WorkflowNotificationHelper {
         if (u == null || decision == null) {
             return;
         }
-        boolean douane = u.getType() == TypeUtilisation.DOUANIER;
+        boolean douane = estDouane(u);
         Map<String, Object> extra = rejetTempExtra(decision.getId(), decision.getDocumentsDemandes());
         dispatcher.dispatch(douane ? WorkflowEventCode.UTIL_DOUANE_REJET_TEMP : WorkflowEventCode.UTIL_TVA_REJET_TEMP,
                 WorkflowNotificationContext.builder()
@@ -273,7 +417,7 @@ public class WorkflowNotificationHelper {
     }
 
     public void utilisationRejetTempResolu(UtilisationCredit u, AuthenticatedUser actor) {
-        boolean douane = u.getType() == TypeUtilisation.DOUANIER;
+        boolean douane = estDouane(u);
         dispatcher.dispatch(douane ? WorkflowEventCode.UTIL_DOUANE_REJET_TEMP_RESOLU : WorkflowEventCode.UTIL_TVA_REJET_TEMP_RESOLU,
                 WorkflowNotificationContext.builder()
                         .entityType("UtilisationCredit")
@@ -287,7 +431,7 @@ public class WorkflowNotificationHelper {
     }
 
     public void utilisationRejetTempReponse(UtilisationCredit u, AuthenticatedUser actor, Role emitterRole, Long decisionId) {
-        boolean douane = u.getType() == TypeUtilisation.DOUANIER;
+        boolean douane = estDouane(u);
         Map<String, Object> extra = new HashMap<>();
         if (decisionId != null) {
             extra.put("decisionId", decisionId);

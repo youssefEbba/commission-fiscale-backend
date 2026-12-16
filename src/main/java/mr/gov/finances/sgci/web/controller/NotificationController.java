@@ -58,4 +58,29 @@ public class NotificationController {
         }
         service.markAllAsRead(user.getUserId());
     }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("isAuthenticated()")
+    public void supprimer(@PathVariable Long id, @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            throw ApiException.unauthorized(ApiErrorCode.AUTH_REQUIRED, "Utilisateur non authentifié");
+        }
+        service.supprimer(id, user.getUserId());
+    }
+
+    /** {@code DELETE /api/notifications?lues=true} : vide les notifications déjà lues. */
+    @DeleteMapping
+    @PreAuthorize("isAuthenticated()")
+    public java.util.Map<String, Long> supprimerLues(@RequestParam(defaultValue = "false") boolean lues,
+                                                     @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) {
+            throw ApiException.unauthorized(ApiErrorCode.AUTH_REQUIRED, "Utilisateur non authentifié");
+        }
+        if (!lues) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Seules les notifications lues se suppriment en masse : précisez lues=true");
+        }
+        return java.util.Map.of("supprimees", service.supprimerLues(user.getUserId()));
+    }
 }

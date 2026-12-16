@@ -32,6 +32,8 @@ import java.util.Optional;
  *   <li>{@code DGI} perd l'administration des comptes, des rôles et des permissions, ainsi que le
  *       CRUD entreprise. Avec {@code user.role.assign} et {@code permissions.manage}, elle pouvait
  *       s'attribuer n'importe quel droit.</li>
+ *   <li>{@code ENTREPRISE} perd {@code mise_en_place.annuler} : la demande de mise en place est
+ *       déposée par l'autorité contractante, l'entreprise n'a pas à l'annuler.</li>
  * </ul>
  *
  * <p><strong>Cette migration s'exécute à chaque démarrage</strong>, et c'est délibéré : elle ne
@@ -54,6 +56,8 @@ public class PermissionsRevoqueesMigration implements ApplicationRunner {
     private static final Map<Role, List<String>> A_REVOQUER = Map.of(
             Role.AUTORITE_CONTRACTANTE, List.of(
                     "delegue.create"),
+            Role.ENTREPRISE, List.of(
+                    "mise_en_place.annuler"),
             Role.DGI, List.of(
                     "user.create",
                     "user.update",
@@ -61,10 +65,7 @@ public class PermissionsRevoqueesMigration implements ApplicationRunner {
                     "user.reset",
                     "user.list",
                     "user.role.assign",
-                    "role.create",
-                    "role.permissions.update",
-                    "role.list",
-                    "role.disable",
+                    // Les droits « role.* » n'existent plus (PermissionsObsoletesMigration).
                     "permissions.manage",
                     "entreprise.create",
                     "entreprise.update",

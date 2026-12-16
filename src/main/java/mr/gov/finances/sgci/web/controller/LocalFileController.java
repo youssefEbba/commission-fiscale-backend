@@ -142,7 +142,7 @@ public class LocalFileController {
             throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED, "Justificatif hors périmètre");
         }
         if (!visibiliteDocumentService.visiblePour(VisibiliteDocumentService.processusDe(utilisation), doc.getCodeDocument(),
-                utilisation != null ? utilisation.getStatut() : null, role)) {
+                mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy.etat(utilisation), role)) {
             throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED,
                     "Pièce produite par l'administration : elle sera communicable après la liquidation du dossier");
         }

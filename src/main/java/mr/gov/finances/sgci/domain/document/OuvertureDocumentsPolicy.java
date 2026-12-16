@@ -1,5 +1,6 @@
 package mr.gov.finances.sgci.domain.document;
 
+import mr.gov.finances.sgci.domain.entity.UtilisationCredit;
 import mr.gov.finances.sgci.domain.enums.ProcessusDocument;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
 import mr.gov.finances.sgci.domain.enums.StatutDemande;
@@ -76,7 +77,40 @@ public final class OuvertureDocumentsPolicy {
             EnumSet.of(StatutUtilisation.LIQUIDEE, StatutUtilisation.APUREE,
                     StatutUtilisation.CLOTUREE);
 
+    /**
+     * Circuit « Trésor » : les pièces de sortie d'une utilisation — certificat, quittances, bulletin
+     * annoté — ne deviennent communicables qu'à la signature du Président, qui les transmet ensemble
+     * à l'entreprise (notes du client, décembre 2026).
+     */
+    private static final Set<StatutUtilisation> UTILISATION_CIRCUIT_TRESOR_OUVERTE =
+            EnumSet.of(StatutUtilisation.CERTIFICAT_EMIS, StatutUtilisation.CLOTUREE);
+
+    /**
+     * L'état d'une utilisation pour cette règle : son statut et son circuit. Le statut seul ne
+     * suffit plus, une même étape n'ouvrant pas les pièces dans les deux circuits.
+     */
+    public record EtatUtilisation(StatutUtilisation statut, boolean circuitTresor) {
+    }
+
     private OuvertureDocumentsPolicy() {
+    }
+
+    /**
+     * L'argument à passer pour une utilisation : son état complet dans le circuit « Trésor », son
+     * statut seul dans l'ancien circuit.
+     */
+    public static Object etat(UtilisationCredit utilisation) {
+        if (utilisation == null) {
+            return null;
+        }
+        return etat(utilisation.getStatut(), utilisation.circuitTresor());
+    }
+
+    public static Object etat(StatutUtilisation statut, boolean circuitTresor) {
+        if (statut == null) {
+            return null;
+        }
+        return circuitTresor ? new EtatUtilisation(statut, true) : statut;
     }
 
     /**
@@ -90,6 +124,17 @@ public final class OuvertureDocumentsPolicy {
     public static boolean ouvertesPour(ProcessusDocument processus, Object statutDuDossier) {
         if (processus == null || statutDuDossier == null) {
             return false;
+        }
+        if (statutDuDossier instanceof EtatUtilisation etat) {
+            if (!etat.circuitTresor()) {
+                return ouvertesPour(processus, etat.statut());
+            }
+            return switch (processus) {
+                case UTILISATION_CI_DOUANE, UTILISATION_CI_EXTERIEUR, UTILISATION_CI_TVA_INTERIEURE,
+                     UTILISATION_CI_INTERIEUR, UTILISATION_CI ->
+                        UTILISATION_CIRCUIT_TRESOR_OUVERTE.contains(etat.statut());
+                default -> false;
+            };
         }
         return switch (processus) {
             case CORRECTION_OFFRE_FISCALE ->

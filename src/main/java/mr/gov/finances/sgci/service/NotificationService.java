@@ -119,6 +119,20 @@ public class NotificationService {
         repository.saveAll(notifications);
     }
 
+    /** Supprime une notification de l'appelant ; celle d'un autre compte reste introuvable (404). */
+    @Transactional
+    public void supprimer(Long id, Long utilisateurId) {
+        Notification notification = repository.findByIdAndUtilisateurId(id, utilisateurId)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Notification non trouvée"));
+        repository.delete(notification);
+    }
+
+    /** Vide les notifications déjà lues de l'appelant ; rend le nombre supprimé. */
+    @Transactional
+    public long supprimerLues(Long utilisateurId) {
+        return repository.deleteByUtilisateurIdAndReadTrue(utilisateurId);
+    }
+
     private String writePayload(Map<String, Object> payload) {
         if (payload == null || payload.isEmpty()) {
             return null;

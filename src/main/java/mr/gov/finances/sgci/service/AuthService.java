@@ -48,6 +48,7 @@ public class AuthService {
         utilisateurRepository.findById(userId).ifPresent(u -> {
             u.revoquerSessions();
             utilisateurRepository.save(u);
+            auditService.logConnexion(AuditAction.LOGOUT, u.getId(), u.getUsername(), null);
         });
     }
 
@@ -55,6 +56,8 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         long blocage = tentativesConnexion.minutesDeBlocage(request.getUsername());
         if (blocage > 0) {
+            auditService.logConnexion(AuditAction.LOGIN_ECHEC, null, request.getUsername(),
+                    "Trop de tentatives : compte bloqué " + blocage + " minute(s)");
             throw new ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS.value(), ApiErrorCode.TROP_DE_REQUETES,
                     "Trop de tentatives de connexion : réessayez dans " + blocage + " minute(s)");
         }
@@ -64,10 +67,13 @@ public class AuthService {
         if (u == null || u.getPasswordHash() == null
                 || !passwordEncoder.matches(request.getPassword(), u.getPasswordHash())) {
             tentativesConnexion.echec(request.getUsername());
+            auditService.logConnexion(AuditAction.LOGIN_ECHEC, u != null ? u.getId() : null,
+                    request.getUsername(), u == null ? "Identifiant inconnu" : "Mot de passe incorrect");
             throw new BadCredentialsException("Identifiants incorrects");
         }
         tentativesConnexion.succes(request.getUsername());
         if (Boolean.FALSE.equals(u.getActif())) {
+            auditService.logConnexion(AuditAction.LOGIN_ECHEC, u.getId(), u.getUsername(), "Compte inactif");
             throw new BadCredentialsException("Compte en attente de validation par un administrateur");
         }
         var permissions = permissionService.findPermissionCodesByRole(u.getRole()).stream().toList();
@@ -77,6 +83,7 @@ public class AuthService {
                 u.getId(),
                 permissionService.findPermissionCodesForJwt(u.getRole())
         );
+        auditService.logConnexion(AuditAction.LOGIN, u.getId(), u.getUsername(), null);
         return LoginResponse.builder()
                 .token(token)
                 .type("Bearer")

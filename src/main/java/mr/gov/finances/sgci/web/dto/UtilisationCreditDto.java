@@ -50,6 +50,11 @@ public class UtilisationCreditDto {
     private Instant dateModificationPresident;
     /** Le crédit a été débité (liquidation ou apurement) : le certificat porte alors les montants définitifs. */
     private boolean creditDebite;
+    /** Dossier instruit selon le circuit « Trésor » ; {@code false} : ancien circuit (contrôle DGD). */
+    private boolean circuitTresor;
+    /** Circuit « Trésor » : motif et date de la dernière demande de correction adressée à la Douane. */
+    private String motifCorrectionDgd;
+    private Instant dateDemandeCorrectionDgd;
 
     /** Libellé de l'opération dans le relevé de l'ancienne application, pour une utilisation reprise de l'archive. */
     private String origineArchiveLibelle;

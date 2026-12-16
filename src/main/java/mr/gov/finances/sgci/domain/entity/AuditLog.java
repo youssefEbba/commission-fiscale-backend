@@ -30,8 +30,9 @@ public class AuditLog {
     @Column(nullable = false)
     private String username;
 
+    /** En VARCHAR (registre de {@code ColonnesTexteSchemaMigration}) : un ENUM MySQL refuserait LOGIN. */
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 32)
     private AuditAction action;
 
     @Column(nullable = false)

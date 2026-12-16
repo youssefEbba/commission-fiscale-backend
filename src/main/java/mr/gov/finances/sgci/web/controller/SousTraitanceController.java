@@ -8,6 +8,7 @@ import mr.gov.finances.sgci.service.DocumentSousTraitanceService;
 import mr.gov.finances.sgci.service.SousTraitanceService;
 import mr.gov.finances.sgci.web.dto.CreateSousTraitanceOnboardingRequest;
 import mr.gov.finances.sgci.web.dto.CreateSousTraitanceRequest;
+import mr.gov.finances.sgci.web.dto.ModifierSousTraitanceRequest;
 import mr.gov.finances.sgci.web.dto.DocumentSousTraitanceDto;
 import mr.gov.finances.sgci.web.dto.EntrepriseDto;
 import mr.gov.finances.sgci.web.dto.SousTraitanceDto;
@@ -78,6 +79,14 @@ public class SousTraitanceController {
     public SousTraitanceOnboardingResultDto onboard(@Valid @RequestBody CreateSousTraitanceOnboardingRequest request,
                                                    @AuthenticationPrincipal AuthenticatedUser user) {
         return service.onboard(request, user);
+    }
+
+    /** Correction de la demande par l'entreprise titulaire, tant que la DGTCP ne s'est pas prononcée. */
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('sous_traitance.submit')")
+    public SousTraitanceDto modifier(@PathVariable Long id, @Valid @RequestBody ModifierSousTraitanceRequest request,
+                                     @AuthenticationPrincipal AuthenticatedUser user) {
+        return service.modifierParTitulaire(id, request, user);
     }
 
     @PostMapping("/{id}/autoriser")

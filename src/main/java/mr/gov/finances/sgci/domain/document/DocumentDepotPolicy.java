@@ -76,7 +76,9 @@ public final class DocumentDepotPolicy {
             "BULLETIN_ANNOTE",
             "CHEQUE_CERTIFIE",
             "QUITTANCE_TRESOR",
-            "QUITTANCE_DGI");
+            "QUITTANCE_DGI",
+            // Circuit « Trésor » : le certificat d'utilisation préparé par la DGTCP, avant signature.
+            "CERTIFICAT_UTILISATION_A_SIGNER");
 
     /** Avenant : apportées par l'entreprise ou l'autorité contractante à l'appui de son avenant. */
     public static final Set<String> AVENANT_CODES_DEPOSES = Set.of(
@@ -101,6 +103,13 @@ public final class DocumentDepotPolicy {
             "CERTIFICAT_CREDIT_IMPOTS");
 
     /**
+     * Circuit « Trésor » : le certificat préparé par la DGTCP à l'ouverture du crédit, que le
+     * Président signe ensuite. Déposé par la DGTCP seule, jamais par le demandeur.
+     */
+    public static final Set<String> MISE_EN_PLACE_CODES_DU_TRESOR = Set.of(
+            "CERTIFICAT_CREDIT_A_SIGNER");
+
+    /**
      * Le récépissé de dépôt : chaque soumission en produit un, généré par le navigateur et déposé
      * par le déposant lui-même. Hors du formulaire de dépôt de tous les processus qui en ont un,
      * mais toujours déposable par le déposant et remplaçable sans rejet ouvert (une nouvelle
@@ -110,13 +119,20 @@ public final class DocumentDepotPolicy {
 
     private static final Set<String> UTILISATION_HORS_DEPOT = avecRecu(UTILISATION_CODES_DU_CIRCUIT);
     private static final Set<String> AVENANT_HORS_DEPOT = avecRecu(AVENANT_CODES_DE_LA_COMMISSION);
-    private static final Set<String> MISE_EN_PLACE_HORS_DEPOT = avecRecu(MISE_EN_PLACE_CODES_DE_LA_PRESIDENCE);
+    private static final Set<String> MISE_EN_PLACE_HORS_DEPOT = avecRecu(union(
+            MISE_EN_PLACE_CODES_DE_LA_PRESIDENCE, MISE_EN_PLACE_CODES_DU_TRESOR));
 
     private DocumentDepotPolicy() {
     }
 
     public static boolean estRecuDeDepot(String codeDocument) {
         return RECU_DEPOT.equals(codeDocument);
+    }
+
+    private static Set<String> union(Set<String> a, Set<String> b) {
+        java.util.Set<String> out = new java.util.HashSet<>(a);
+        out.addAll(b);
+        return Set.copyOf(out);
     }
 
     private static Set<String> avecRecu(Set<String> codes) {

@@ -18,7 +18,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -35,8 +34,6 @@ public class PasswordResetService {
     private static final String PERMISSION_RESET = "user.reset";
     private static final String GENERIC_REQUEST_MESSAGE =
             "Si l'e-mail est enregistré, votre demande a été transmise à l'administrateur.";
-    private static final String PASSWORD_CHARS =
-            "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
     private final UtilisateurRepository utilisateurRepository;
     private final DemandeResetPasswordRepository demandeResetPasswordRepository;
@@ -45,8 +42,6 @@ public class PasswordResetService {
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
-
-    private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional(readOnly = true)
     /**
@@ -258,10 +253,6 @@ public class PasswordResetService {
     }
 
     String generateTemporaryPassword() {
-        StringBuilder sb = new StringBuilder(12);
-        for (int i = 0; i < 12; i++) {
-            sb.append(PASSWORD_CHARS.charAt(secureRandom.nextInt(PASSWORD_CHARS.length())));
-        }
-        return sb.toString();
+        return MotDePasseProvisoire.generer();
     }
 }

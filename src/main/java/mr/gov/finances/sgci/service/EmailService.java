@@ -233,6 +233,45 @@ public class EmailService {
         }
     }
 
+    /**
+     * Remet à un nouvel agent son identifiant et son mot de passe provisoire.
+     *
+     * <p>Synchrone, et dit si le message est parti : sinon le mot de passe n'arriverait jamais et
+     * le compte resterait inutilisable. L'appelant le montre alors une fois à celui qui a créé le
+     * compte, à charge pour lui de le transmettre.
+     *
+     * @return {@code true} si le courriel a été remis au serveur de messagerie
+     */
+    public boolean sendCompteCree(String toEmail, String username, String nomComplet, String motDePasse) {
+        if (!mailProperties.isEnabled()) {
+            return false;
+        }
+        String recipient = resolveRecipient(toEmail);
+        if (recipient == null) {
+            return false;
+        }
+        try {
+            Context ctx = new Context();
+            ctx.setVariable("username", username != null ? username : "");
+            ctx.setVariable("nomComplet", nomComplet != null ? nomComplet : "");
+            ctx.setVariable("motDePasse", motDePasse);
+            String html = templateEngine.process("mail/compte-cree", ctx);
+
+            MimeMessage mime = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(mime, StandardCharsets.UTF_8.name());
+            helper.setFrom(mailProperties.getFrom());
+            helper.setTo(recipient);
+            helper.setSubject("[SGCI] Votre compte a été créé");
+            helper.setText(html, true);
+            mailSender.send(mime);
+            log.info("E-mail de création de compte envoyé à {}", recipient);
+            return true;
+        } catch (MessagingException | RuntimeException e) {
+            log.warn("Échec envoi e-mail de création de compte à {}: {}", recipient, e.getMessage());
+            return false;
+        }
+    }
+
     private String resolveRecipient(String toEmail) {
         String override = mailProperties.getOverrideRecipient();
         if (override != null && !override.isBlank()) {

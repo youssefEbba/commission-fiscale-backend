@@ -48,14 +48,9 @@ public class SeedRbac {
         createPermission("correction.status.update", "Changer le statut d'une demande de correction");
         createPermission("correction.entreprise.queue.view", "Consulter ses demandes de correction");
         createPermission("correction.dgd.queue.view", "Consulter la file des dossiers à traiter");
-        createPermission("correction.dgd.evaluate.nomenclature", "Évaluer la nomenclature douanière");
-        createPermission("correction.dgd.evaluate.valeur", "Évaluer la valeur en douane");
-        createPermission("correction.dgd.calculate", "Calculer la composante Douane/TVA");
         createPermission("correction.dgd.save", "Enregistrer l'évaluation");
         createPermission("correction.dgd.transmit", "Transmettre au visa Trésor");
         createPermission("correction.dgtcp.queue.view", "Consulter les dossiers visa Trésor");
-        createPermission("correction.dgtcp.review", "Vérifier les calculs");
-        createPermission("correction.dgtcp.finalize", "Arrêter le montant définitif");
         createPermission("correction.dgtcp.visa", "Apposer le visa Trésor");
         createPermission("correction.dgtcp.request_complements", "Demander des compléments");
         createPermission("correction.dgtcp.reject", "Rejeter la demande correction");
@@ -68,7 +63,6 @@ public class SeedRbac {
         createPermission("correction.dgb.reject", "Rejeter le visa Budget");
         createPermission("correction.president.queue.view", "Consulter les dossiers à valider");
         createPermission("correction.president.history.view", "Visualiser l'historique complet");
-        createPermission("correction.president.arbitrate", "Arbitrer un dossier");
         createPermission("correction.president.validate", "Valider la correction fiscale");
         createPermission("correction.president.letter.generate", "Éditer la lettre de correction");
         createPermission("correction.president.signature.upload", "Déposer le scan de signature");
@@ -147,6 +141,11 @@ public class SeedRbac {
         createPermission("utilisation.douane.dgtcp.transmettre.president",
                 "Contrôler le dossier (bulletin visé, chèque certifié) et le transmettre au Président");
         createPermission("utilisation.douane.dgtcp.quittances", "Saisir les quittances Trésor");
+        // Circuit « Trésor » (décembre 2026) : la DGTCP instruit seule, la Douane corrige à sa demande.
+        createPermission("utilisation.douane.dgtcp.correction.demander",
+                "Demander une correction à la Douane (droits complémentaires)");
+        createPermission("utilisation.douane.dgd.correction",
+                "Corriger le bulletin à la demande du Trésor et le lui renvoyer");
         createPermission("utilisation.dgtcp.cloturer",
                 "Clôturer une utilisation une fois le crédit débité (liquidation ou apurement)");
         createPermission("utilisation.douane.dgtcp.history.view", "Consulter l'historique des liquidations");
@@ -162,6 +161,8 @@ public class SeedRbac {
         createPermission("utilisation.interieur.dgtcp.reject", "Rejeter la demande Intérieur");
         createPermission("utilisation.interieur.dgi.view", "Consulter les utilisations Intérieur");
         createPermission("utilisation.interieur.dgi.quittance", "Déposer la quittance DGI attestant le paiement de la TVA intérieure (étape préalable à l'apurement)");
+        createPermission("utilisation.interieur.dgtcp.quittance",
+                "Saisir la quittance DGI de la TVA intérieure (circuit Trésor)");
         createPermission("utilisation.ac.view",
                 "Consulter les utilisations de crédit liées aux certificats de son périmètre (AC / délégué)");
         createPermission("utilisation.interieur.dgi.decision", "Enregistrer visa ou rejet temporaire (DGI, TVA intérieure)");
@@ -191,13 +192,10 @@ public class SeedRbac {
         createPermission("modification.president.document.generate", "Déclencher l'édition du document");
 
         createPermission("transfert.submit", "Soumettre une demande de transfert de solde");
-        createPermission("transfert.amount.set", "Indiquer le montant à transférer");
         createPermission("transfert.solde.view", "Consulter les soldes disponibles");
         createPermission("transfert.dgtcp.queue.view", "Consulter les demandes de transfert");
-        createPermission("transfert.dgtcp.verify", "Vérifier la disponibilité du solde");
         createPermission("transfert.dgd.visa", "Viser un transfert de crédit : la DGD atteste que le solde douanier ne sera pas nécessaire");
         createPermission("transfert.dgi.visa", "Viser un transfert de crédit : la DGI confirme les besoins en fiscalité intérieure");
-        createPermission("transfert.dgtcp.prepare", "Préparer l'opération de transfert");
         createPermission("transfert.dgtcp.update", "Mettre à jour les composantes");
         createPermission("transfert.president.validate", "Valider le transfert de solde");
         createPermission("transfert.president.reject", "Rejeter le transfert");
@@ -213,8 +211,6 @@ public class SeedRbac {
 
         createPermission("cloture.queue.view", "Consulter les dossiers éligibles à clôture");
         createPermission("cloture.prepare", "Préparer la décision de clôture/annulation");
-        createPermission("cloture.report.view", "Consulter les rapports et états statistiques");
-        createPermission("cloture.report.generate", "Générer les rapports de suivi");
         createPermission("cloture.president.queue.view", "Consulter les propositions de clôture");
         createPermission("cloture.president.validate", "Valider la clôture/annulation");
         createPermission("cloture.president.reject", "Rejeter la clôture/annulation");
@@ -233,10 +229,6 @@ public class SeedRbac {
         createPermission("user.reset", "Réinitialiser un accès");
         createPermission("user.list", "Consulter la liste des utilisateurs");
         createPermission("user.role.assign", "Attribuer un rôle");
-        createPermission("role.create", "Créer un rôle");
-        createPermission("role.permissions.update", "Modifier les permissions d'un rôle");
-        createPermission("role.list", "Consulter la liste des rôles");
-        createPermission("role.disable", "Désactiver un rôle");
         createPermission("security.audit.view", "Consulter le journal d'activité");
         createPermission("security.logins.view", "Consulter le journal des connexions");
         createPermission("permissions.manage", "Gérer les permissions d'un rôle");
@@ -267,6 +259,7 @@ public class SeedRbac {
                 "Se substituer à la DGTCP ou au Président sur un avenant (motif obligatoire)");
         createPermission("devise.list", "Consulter la liste des devises");
         createPermission("devise.create", "Créer une devise");
+        createPermission("devise.update", "Modifier ou désactiver une devise (Président et administrateur)");
         createPermission("taux_change.view", "Consulter le taux de change");
 
         createPermission("delegue.list", "Consulter la liste des délégués");
@@ -431,8 +424,9 @@ public class SeedRbac {
                 "reporting.view"
         );
 
+        // Plus de "mise_en_place.annuler" : la demande de mise en place appartient à l'autorité
+        // contractante, l'entreprise ne la dépose pas et ne l'annule pas (décision du 16 déc. 2026).
         assign(Role.ENTREPRISE,
-                "mise_en_place.annuler",
                 "correction.entreprise.queue.view",
                 "correction.reclamation.submit",
                 "correction.reclamation.annuler",
@@ -453,7 +447,6 @@ public class SeedRbac {
                 "modification.document.upload",
                 "modification.view",
                 "transfert.submit",
-                "transfert.amount.set",
                 "transfert.solde.view",
                 "transfert.annuler",
                 "transfert.entreprise.rejet.repondre",
@@ -495,14 +488,12 @@ public class SeedRbac {
                 "correction.offer.upload",
                 "correction.visa.history.view",
                 "correction.status.update",
-                "correction.dgd.evaluate.nomenclature",
-                "correction.dgd.evaluate.valeur",
-                "correction.dgd.calculate",
                 "correction.dgd.save",
                 "correction.dgd.transmit",
                 "utilisation.douane.dgd.queue.view",
                 "utilisation.douane.dgd.verify",
                 "utilisation.douane.dgd.quittance.visa",
+                "utilisation.douane.dgd.correction",
                 "utilisation.douane.dgd.reject",
             "transfert.dgd.visa",
                 "utilisation.douane.dgd.resolve",
@@ -577,6 +568,9 @@ public class SeedRbac {
                 "correction.dgb.visa",
                 "correction.dgb.reject",
                 "correction.offer.view",
+                // Lecture seule des crédits et des mises en place (page « Crédits — Suivi budgétaire ») :
+                // la DGB ne vise pas la mise en place, elle la suit.
+                "mise_en_place.dgb.queue.view",
                 "reporting.view",
                 "demande.explication.view",
                 "demande.explication.create",
@@ -593,8 +587,6 @@ public class SeedRbac {
                 "convention.activate",
                 "marche.view",
                 "correction.dgtcp.queue.view",
-                "correction.dgtcp.review",
-                "correction.dgtcp.finalize",
                 "correction.dgtcp.visa",
                 "correction.dgtcp.request_complements",
                 "correction.dgtcp.reject",
@@ -618,8 +610,10 @@ public class SeedRbac {
                 "utilisation.douane.dgtcp.resolve",
                 "utilisation.douane.dgtcp.envoyer.tresor",
                 "utilisation.douane.dgtcp.quittances",
+                "utilisation.douane.dgtcp.correction.demander",
                 "utilisation.douane.dgtcp.transmettre.president",
                 "utilisation.dgtcp.cloturer",
+                "utilisation.interieur.dgtcp.quittance",
                 "utilisation.interieur.dgtcp.queue.view",
                 "utilisation.interieur.dgtcp.verify",
                 "utilisation.interieur.dgtcp.validate",
@@ -630,8 +624,6 @@ public class SeedRbac {
                 "modification.dgtcp.analyze",
                 "modification.dgtcp.propose",
                 "transfert.dgtcp.queue.view",
-                "transfert.dgtcp.verify",
-                "transfert.dgtcp.prepare",
                 "transfert.dgtcp.update",
                 "sous_traitance.dgtcp.queue.view",
                 "sous_traitance.dgtcp.update",
@@ -639,7 +631,6 @@ public class SeedRbac {
                 "reporting.view",
                 "cloture.queue.view",
                 "cloture.prepare",
-                "cloture.report.view",
                 "demande.explication.view",
                 "demande.explication.create",
                 "demande.explication.reply",
@@ -674,6 +665,8 @@ public class SeedRbac {
         "convention.update",
         "bailleur.list",
         "bailleur.update",
+        "devise.list",
+        "devise.update",
         // Avenants : consultation et substitution à la DGTCP ou au Président, motif obligatoire.
         "modification.view",
         "modification.admin_override",
@@ -713,10 +706,6 @@ public class SeedRbac {
             "user.reset",
             "user.list",
             "user.role.assign",
-            "role.create",
-            "role.permissions.update",
-            "role.list",
-            "role.disable",
             "security.audit.view",
             "security.logins.view",
             "permissions.manage",

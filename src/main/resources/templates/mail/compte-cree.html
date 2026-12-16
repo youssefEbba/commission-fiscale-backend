@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8"/>
+    <title>SGCI — Votre compte a été créé</title>
+</head>
+<body style="font-family: Arial, sans-serif; color: #222;">
+<p>Bonjour <span th:text="${nomComplet != '' ? nomComplet : username}">utilisateur</span>,</p>
+<p>Un compte a été créé pour vous dans l'application SGCI de la Commission fiscale.</p>
+<p>Identifiant : <strong th:text="${username}">identifiant</strong></p>
+<p>Mot de passe provisoire :</p>
+<p style="font-size: 18px; font-weight: bold; letter-spacing: 1px;" th:text="${motDePasse}">********</p>
+<p>Connectez-vous avec cet identifiant et ce mot de passe, puis changez votre mot de passe depuis votre profil.</p>
+<p style="color:#666;font-size:12px;margin-top:24px;">
+    Commission Fiscale — SGCI<br/>
+    Ne partagez pas ce mot de passe.
+</p>
+</body>
+</html>

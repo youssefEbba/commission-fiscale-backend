@@ -139,11 +139,11 @@ class SignatureEmpreinteIT {
 
         // Sans type, la résolution rend la SIGNATURE — et ne tombe pas alors que deux lignes du même
         // couple (role, utilisateur) sont légitimement actives.
-        SignatureDto sansType = service.getActive(null, Role.PRESIDENT, president.getUserId(), president);
+        SignatureDto sansType = service.getActive(null, Role.PRESIDENT, president.getUserId(), president).orElseThrow();
         assertThat(sansType.getType()).isEqualTo(TypeEmpreinte.SIGNATURE);
 
         SignatureDto avecType = service.getActive(TypeEmpreinte.CACHET, Role.PRESIDENT,
-                president.getUserId(), president);
+                president.getUserId(), president).orElseThrow();
         assertThat(avecType.getType()).isEqualTo(TypeEmpreinte.CACHET);
     }
 

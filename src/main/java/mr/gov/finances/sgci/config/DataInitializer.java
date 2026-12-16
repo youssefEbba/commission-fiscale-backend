@@ -1096,6 +1096,10 @@ public class DataInitializer implements CommandLineRunner {
         createUserIfMissing("commission_relais", Role.COMMISSION_RELAIS, "Support Commission (relais)");
     }
 
+    private static String sansAccents(String texte) {
+        return java.text.Normalizer.normalize(texte, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+    }
+
     private void createUserIfMissing(String username, Role role, String nomComplet) {
         createUserIfMissing(username, role, nomComplet, (AutoriteContractante) null, null);
     }
@@ -1137,6 +1141,12 @@ public class DataInitializer implements CommandLineRunner {
             changed = true;
         }
         if (existing.getNomComplet() == null || existing.getNomComplet().trim().isEmpty()) {
+            existing.setNomComplet(nomComplet);
+            changed = true;
+        } else if (!nomComplet.equals(existing.getNomComplet())
+                && sansAccents(nomComplet).equals(existing.getNomComplet())) {
+            // Nom enregistré sans accent par une version antérieure (« Representant DGD ») : remis à la
+            // forme du seed. Un nom réellement choisi par l'administrateur n'est pas touché.
             existing.setNomComplet(nomComplet);
             changed = true;
         }

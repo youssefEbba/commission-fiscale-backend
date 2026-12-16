@@ -9,6 +9,7 @@ import mr.gov.finances.sgci.web.dto.ApplicationAvenantRequest;
 import mr.gov.finances.sgci.web.dto.AvenantDto;
 import mr.gov.finances.sgci.web.dto.CreateAvenantRequest;
 import mr.gov.finances.sgci.web.dto.DocumentAvenantDto;
+import mr.gov.finances.sgci.web.dto.ModifierAvenantRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.HttpStatus;
@@ -55,6 +56,22 @@ public class AvenantController {
     public AvenantDto deposer(@Valid @RequestBody CreateAvenantRequest request,
                               @AuthenticationPrincipal AuthenticatedUser user) {
         return service.deposer(request, user);
+    }
+
+    /** Correction par le déposant, tant que la DGTCP ne l'a pas pris en charge. */
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('modification.submit')")
+    public AvenantDto modifier(@PathVariable Long id, @Valid @RequestBody ModifierAvenantRequest request,
+                               @AuthenticationPrincipal AuthenticatedUser user) {
+        return service.modifier(id, request, user);
+    }
+
+    /** Retrait par le déposant, tant que la DGTCP ne l'a pas pris en charge : l'avenant passe ANNULE. */
+    @PostMapping("/{id}/retrait")
+    @PreAuthorize("hasAuthority('modification.submit')")
+    public AvenantDto retirer(@PathVariable Long id, @RequestParam(required = false) String motif,
+                              @AuthenticationPrincipal AuthenticatedUser user) {
+        return service.retirer(id, motif, user);
     }
 
     /** Examen par la DGTCP (l'administrateur s'y substitue avec un motif). */

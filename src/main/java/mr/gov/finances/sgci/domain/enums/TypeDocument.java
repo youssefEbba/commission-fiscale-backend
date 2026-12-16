@@ -57,6 +57,10 @@ public enum TypeDocument {
     LISTE_CREDITS_A_CLOTURER,
     /** Certificat d'utilisation signé et cacheté par le Président (processus 6). */
     CERTIFICAT_UTILISATION,
+    /** Certificat de crédit préparé par le Trésor, que le Président signe (circuit Trésor). Pièce interne. */
+    CERTIFICAT_CREDIT_A_SIGNER,
+    /** Certificat d'utilisation préparé par le Trésor, que le Président signe (circuit Trésor). Pièce interne. */
+    CERTIFICAT_UTILISATION_A_SIGNER,
     /** Reçu remis au déposant à chaque soumission d'une demande de correction. */
     RECU_DEPOT,
     /** Pièce d'identité du demandeur d'un rattachement de compte. */

@@ -36,19 +36,19 @@ public class DemandeCorrectionController {
     private final ReclamationDemandeCorrectionService reclamationDemandeCorrectionService;
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view')")
     public List<DemandeCorrectionDto> getAll(@AuthenticationPrincipal AuthenticatedUser user) {
         return service.findAll(user);
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view')")
     public DemandeCorrectionDto getById(@PathVariable Long id, @AuthenticationPrincipal AuthenticatedUser user) {
         return service.findById(id, user);
     }
 
     @GetMapping("/by-autorite/{autoriteId}")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit')")
     public List<DemandeCorrectionDto> getByAutorite(
             @PathVariable Long autoriteId,
             @AuthenticationPrincipal AuthenticatedUser user
@@ -57,7 +57,7 @@ public class DemandeCorrectionController {
     }
 
     @GetMapping("/by-entreprise/{entrepriseId}")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.entreprise.queue.view')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.entreprise.queue.view')")
     public List<DemandeCorrectionDto> getByEntreprise(
             @PathVariable Long entrepriseId,
             @AuthenticationPrincipal AuthenticatedUser user
@@ -66,7 +66,7 @@ public class DemandeCorrectionController {
     }
 
     @GetMapping("/by-delegue/{userId}")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.offer.view', 'correction.visa.history.view', 'correction.view.audit')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgb.queue.view', 'correction.offer.view', 'correction.visa.history.view', 'correction.view.audit')")
     public List<DemandeCorrectionDto> getByDelegue(
             @PathVariable Long userId,
             @AuthenticationPrincipal AuthenticatedUser user
@@ -75,7 +75,7 @@ public class DemandeCorrectionController {
     }
 
     @GetMapping("/by-statut")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.entreprise.queue.view')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.entreprise.queue.view')")
     public List<DemandeCorrectionDto> getByStatut(
             @RequestParam StatutDemande statut,
             @AuthenticationPrincipal AuthenticatedUser user
@@ -188,7 +188,7 @@ public class DemandeCorrectionController {
 
     /** Réclamations sur une demande adoptée ou notifiée (dépôt AC / délégués / entreprise). */
     @GetMapping("/{id}/reclamations")
-    @PreAuthorize("hasAnyAuthority('demande_correction.list', 'correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view', 'correction.reclamation.submit', 'correction.reclamation.annuler', 'correction.reclamation.traiter')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.president.queue.view', 'correction.view.audit', 'correction.visa.history.view', 'correction.entreprise.queue.view', 'correction.reclamation.submit', 'correction.reclamation.annuler', 'correction.reclamation.traiter')")
     public List<ReclamationDemandeCorrectionDto> listReclamations(
             @PathVariable Long id,
             @AuthenticationPrincipal AuthenticatedUser user

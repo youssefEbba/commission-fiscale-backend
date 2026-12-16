@@ -242,6 +242,10 @@ public class DecisionCertificatCreditService {
      * rejet temporaire n'est ouvert. Si oui, auto-transition vers EN_VALIDATION_PRESIDENT.
      */
     private void tryAutoTransitionToPresident(CertificatCredit certificat) {
+        // Circuit « Trésor » : pas de visas ; c'est la DGTCP qui transmet, par ouvrirEtTransmettre.
+        if (certificat.circuitTresor()) {
+            return;
+        }
         Long certId = certificat.getId();
 
         boolean anyOpenRejet = !decisionRepository.findByCertificatCreditIdAndDecisionAndRejetTempStatus(
@@ -274,6 +278,18 @@ public class DecisionCertificatCreditService {
      * @param visa {@code true} pour ajouter les contrôles propres au visa (rejet ouvert, montants).
      */
     private String codeBlocage(CertificatCredit certificat, Role role, boolean visa) {
+        if (certificat != null && certificat.circuitTresor()) {
+            // Circuit « Trésor » : la DGTCP instruit seule. Les autres membres sont notifiés ; aucun
+            // visa n'est attendu, la DGTCP ouvre le crédit et transmet le certificat au Président.
+            if (role != Role.DGTCP) {
+                return "CIRCUIT_TRESOR";
+            }
+            if (visa) {
+                return "CIRCUIT_TRESOR_SANS_VISA";
+            }
+            StatutCertificat statut = certificat.getStatut();
+            return statut == null || !DECISION_ALLOWED_STATUTS.contains(statut) ? "STATUT_INCOMPATIBLE" : null;
+        }
         if (!VISA_REQUIRED_ROLES.contains(role)) {
             return "ROLE_NON_HABILITE";
         }
@@ -327,6 +343,14 @@ public class DecisionCertificatCreditService {
                                 + "Résolvez-les via PUT .../decisions/{id}/resolve pour chaque rejet concerné.");
             case "MONTANTS_MANQUANTS":
                 return montantsException(certificat);
+            case "CIRCUIT_TRESOR":
+                return ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                        "Le Trésor instruit seul ce dossier : " + role
+                                + " en est informé par notification, sans visa ni rejet à poser.");
+            case "CIRCUIT_TRESOR_SANS_VISA":
+                return ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                        "Aucun visa n'est attendu sur ce dossier : la DGTCP renseigne les montants, ouvre le "
+                                + "crédit et transmet le certificat au Président.");
             default:
                 return ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Action impossible");
         }

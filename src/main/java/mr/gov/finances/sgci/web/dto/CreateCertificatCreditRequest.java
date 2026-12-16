@@ -18,8 +18,6 @@ public class CreateCertificatCreditRequest {
     @NotNull(message = "L'entreprise est obligatoire")
     private Long entrepriseId;
 
-    private Long lettreCorrectionId;
-
     private Long demandeCorrectionId;
 
     private Instant dateValidite;

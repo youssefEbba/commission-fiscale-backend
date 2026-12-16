@@ -31,8 +31,9 @@ public class DecisionCorrectionController {
     private final DecisionCorrectionService decisionService;
     private final RejetTempResponseService rejetTempResponseService;
 
+    /** Chaque membre de la commission voit les crédits retenus des autres sur le dossier qu'il instruit. */
     @GetMapping("/{id}/decisions")
-    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.visa.history.view', 'correction.view.audit')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit')")
     public List<DecisionCorrectionDto> getDecisions(@PathVariable Long id) {
         return decisionService.findByDemande(id);
     }
@@ -60,7 +61,7 @@ public class DecisionCorrectionController {
      * du titulaire. Alimente l'écran administrateur de la demande.
      */
     @GetMapping("/{id}/visas")
-    @PreAuthorize("hasAnyAuthority('correction.visa.admin_override', 'correction.dgd.queue.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.president.queue.view')")
+    @PreAuthorize("hasAnyAuthority('correction.visa.admin_override', 'correction.dgd.queue.view', 'correction.dgtcp.queue.view', 'correction.dgi.queue.view', 'correction.dgb.queue.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.president.queue.view')")
     public List<VisaCorrectionStatutDto> getVisaStatuts(@PathVariable Long id) {
         return decisionService.visaStatuts(id);
     }

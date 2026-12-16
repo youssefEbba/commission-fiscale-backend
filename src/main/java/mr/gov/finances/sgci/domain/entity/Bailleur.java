@@ -32,6 +32,16 @@ public class Bailleur {
     @Builder.Default
     private CategorieBailleur categorie = CategorieBailleur.NON_RENSEIGNE;
 
+    /**
+     * Désactivée : conservée pour les dossiers qui la citent, mais plus proposée dans les listes de
+     * choix. {@code null} vaut actif (lignes antérieures à la colonne).
+     */
+    private Boolean actif;
+
+    public boolean estActif() {
+        return !Boolean.FALSE.equals(actif);
+    }
+
     /** Plusieurs conventions peuvent être liées au même bailleur (côté propriétaire : {@link Convention#bailleur}). */
     @OneToMany(mappedBy = "bailleur")
     @Builder.Default

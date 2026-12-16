@@ -217,14 +217,14 @@ class VerrousFinanciersIT {
     @Test
     @Transactional
     void aucunActeurNeDeclareUnCreditModifieALaMain() {
-        // MODIFIE relève du circuit d'avenant, qui n'existe pas. La route de statut y menait, et
-        // elle est ouverte aux trois rôles d'autorité contractante.
+        // MODIFIE n'est posé que par l'application d'un avenant adopté. La route de statut y menait,
+        // et elle est ouverte aux trois rôles d'autorité contractante.
         CertificatCredit c = certificat(StatutCertificat.OUVERT);
 
         assertThatThrownBy(() -> service.updateStatut(
                 c.getId(), StatutCertificat.MODIFIE, dgtcp))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("circuit d'avenant");
+                .hasMessageContaining("application d'un avenant");
     }
 
     @Test

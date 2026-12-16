@@ -6,16 +6,20 @@ import mr.gov.finances.sgci.web.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.ClotureCredit;
+import mr.gov.finances.sgci.domain.entity.DemandeCorrection;
+import mr.gov.finances.sgci.domain.entity.Marche;
 import mr.gov.finances.sgci.domain.entity.TvaDeductibleStock;
 import mr.gov.finances.sgci.domain.enums.AuditAction;
 import mr.gov.finances.sgci.domain.enums.Role;
 import mr.gov.finances.sgci.domain.enums.MotifCloture;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
+import mr.gov.finances.sgci.domain.enums.StatutMarche;
 import mr.gov.finances.sgci.domain.enums.StatutTransfert;
 import mr.gov.finances.sgci.domain.enums.StatutUtilisation;
 import mr.gov.finances.sgci.domain.enums.WorkflowEventCode;
 import mr.gov.finances.sgci.repository.CertificatCreditRepository;
 import mr.gov.finances.sgci.repository.ClotureCreditRepository;
+import mr.gov.finances.sgci.repository.DocumentClotureCreditRepository;
 import mr.gov.finances.sgci.repository.TransfertCreditRepository;
 import mr.gov.finances.sgci.repository.TvaDeductibleStockRepository;
 import mr.gov.finances.sgci.repository.UtilisationCreditRepository;
@@ -60,6 +64,7 @@ public class ClotureCreditService {
 
     private final CertificatCreditRepository certificatCreditRepository;
     private final ClotureCreditRepository clotureCreditRepository;
+    private final DocumentClotureCreditRepository documentClotureCreditRepository;
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
     private final UtilisationCreditRepository utilisationCreditRepository;
     private final TransfertCreditRepository transfertCreditRepository;
@@ -226,6 +231,27 @@ public class ClotureCreditService {
         return dto;
     }
 
+    /** Un crédit dans l'un de ces statuts ne bougera plus. */
+    private static final java.util.Set<StatutCertificat> CREDIT_TERMINE = EnumSet.of(StatutCertificat.CLOTURE, StatutCertificat.ANNULE);
+
+    /**
+     * Le marché passe CLOTURE quand plus aucun de ses crédits n'est vivant (clôturé ou annulé) :
+     * ce statut n'était jamais posé. Un marché annulé garde son statut.
+     */
+    private void cloturerMarcheSiTermine(CertificatCredit c) {
+        DemandeCorrection d = c.getDemandeCorrection();
+        Marche m = d != null ? d.getMarche() : null;
+        if (m == null || m.getStatut() == StatutMarche.CLOTURE || m.getStatut() == StatutMarche.ANNULE) {
+            return;
+        }
+        if (certificatCreditRepository.countByDemandeCorrectionIdAndStatutNotIn(d.getId(), CREDIT_TERMINE) > 0) {
+            return;
+        }
+        m.setStatut(StatutMarche.CLOTURE);
+        auditService.log(AuditAction.UPDATE, "Marche", String.valueOf(m.getId()),
+                Map.of("statut", StatutMarche.CLOTURE.name(), "certificatCreditId", c.getId()));
+    }
+
     @Transactional
     public ClotureCreditDto finaliserParDgtcp(Long id, AuthenticatedUser user) {
         if (user == null || user.getRole() == null) {
@@ -257,6 +283,7 @@ public class ClotureCreditService {
         workflow.validateTransition(c.getStatut(), to);
         c.setStatut(to);
         certificatCreditRepository.save(c);
+        cloturerMarcheSiTermine(c);
 
         cc.setDateCloture(Instant.now());
         cc = clotureCreditRepository.save(cc);
@@ -265,6 +292,36 @@ public class ClotureCreditService {
         auditService.log(AuditAction.UPDATE, "ClotureCredit", String.valueOf(cc.getId()), Map.of("finalisee", true, "statutCertificat", to.name()));
         workflowNotificationHelper.cloture(cc, WorkflowEventCode.CLOTURE_FINALISEE, user);
         return dto;
+    }
+
+    /**
+     * Retrait par la DGTCP d'une proposition que le Président n'a pas encore tranchée. Le crédit,
+     * resté ouvert pendant la proposition, n'est pas touché ; les pièces jointes à la proposition
+     * sont retirées avec elle (leur trace reste au journal d'audit).
+     */
+    @Transactional
+    public void retirerProposition(Long id, AuthenticatedUser user) {
+        assertDgtcp(user);
+        ClotureCredit cc = clotureCreditRepository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Proposition non trouvée"));
+        if (cc.getDateCloture() != null) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Ce crédit est déjà clôturé : la proposition ne se retire plus");
+        }
+        if (cc.getApprouvee() != null) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, Boolean.TRUE.equals(cc.getApprouvee())
+                    ? "Le Président a approuvé cette clôture : il reste à la finaliser, elle ne se retire plus"
+                    : "Le Président a rejeté cette proposition : elle n'est plus en attente");
+        }
+        ClotureCreditDto avant = toDto(cc);
+        var documents = documentClotureCreditRepository.findByClotureCreditId(cc.getId());
+        documentClotureCreditRepository.deleteAll(documents);
+        CertificatCredit c = cc.getCertificatCredit();
+        if (c != null) {
+            c.setClotureCredit(null);
+        }
+        clotureCreditRepository.delete(cc);
+        auditService.log(AuditAction.DELETE, "ClotureCredit", String.valueOf(id),
+                Map.of("proposition", avant, "piecesRetirees", documents.size()));
     }
 
     private void assertDgtcp(AuthenticatedUser user) {

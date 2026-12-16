@@ -208,6 +208,20 @@ public class CertificatCreditController {
         return service.updateMontants(id, request, user);
     }
 
+    /**
+     * Circuit « Trésor » : la DGTCP ouvre le crédit, dépose le certificat qu'elle a généré et le
+     * transmet au Président pour signature. Le fichier est la version à signer, pièce interne.
+     */
+    @PostMapping(value = "/{id}/transmission-president", consumes = "multipart/form-data")
+    @PreAuthorize("hasAuthority('mise_en_place.dgtcp.open_credit')")
+    public CertificatCreditDto ouvrirEtTransmettre(
+            @PathVariable Long id,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) throws IOException {
+        return service.ouvrirEtTransmettre(id, file, user);
+    }
+
     @GetMapping("/{id}/documents")
     @PreAuthorize("hasAnyAuthority('mise_en_place.dgi.queue.view', 'mise_en_place.dgtcp.queue.view', 'mise_en_place.dgb.queue.view', 'mise_en_place.dgd.queue.view', 'mise_en_place.president.queue.view', 'mise_en_place.view', 'mise_en_place.entreprise.queue.view', 'archivage.view')")
     public List<DocumentCertificatCreditDto> getDocuments(@PathVariable Long id,

@@ -271,9 +271,9 @@ public class DocumentUtilisationCreditService {
     public List<DocumentUtilisationCreditDto> findByUtilisationCreditId(Long utilisationCreditId,
                                                                         AuthenticatedUser user) {
         UtilisationCredit utilisation = utilisationRepository.findById(utilisationCreditId).orElse(null);
-        StatutUtilisation statut = utilisation != null ? utilisation.getStatut() : null;
         Role role = user != null ? user.getRole() : null;
-        return visibiliteDocumentService.filtrer(resolveProcessus(utilisation), statut, role,
+        return visibiliteDocumentService.filtrer(resolveProcessus(utilisation),
+                        mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy.etat(utilisation), role,
                         repository.findByUtilisationCreditId(utilisationCreditId),
                         DocumentUtilisationCredit::getCodeDocument)
                 .stream()

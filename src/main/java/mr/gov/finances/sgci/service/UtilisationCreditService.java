@@ -92,6 +92,24 @@ public class UtilisationCreditService {
         return dgd.transmettreAuPresident(id, user);
     }
 
+    public UtilisationCreditDto transmettreAuPresident(Long id, MultipartFile certificatASigner,
+                                                       AuthenticatedUser user) throws IOException {
+        return dgd.transmettreAuPresident(id, certificatASigner, user);
+    }
+
+    public UtilisationCreditDto demanderCorrectionDgd(Long id, String motif, AuthenticatedUser user) {
+        return dgd.demanderCorrectionDgd(id, motif, user);
+    }
+
+    public UtilisationCreditDto corrigerParDgd(Long id, String decisionsJson, MultipartFile file,
+                                               AuthenticatedUser user) throws IOException {
+        return dgd.corrigerParDgd(id, decisionsJson, file, user);
+    }
+
+    public UtilisationCreditDto validerLiquidationTresor(Long id, AuthenticatedUser user) {
+        return dgd.validerLiquidationTresor(id, user);
+    }
+
     public UtilisationCreditDto envoyerAuTresor(Long id, AuthenticatedUser user) {
         return tresor.envoyerAuTresor(id, user);
     }

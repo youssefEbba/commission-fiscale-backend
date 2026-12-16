@@ -27,10 +27,15 @@ public class UtilisationCreditWorkflow {
             // VISE en direct, par symétrie avec DEMANDEE → VISE : un dossier re-soumis après
             // résolution d'un rejet mérite le même traitement qu'un dossier soumis.
             Map.entry(A_RECONTROLER, EnumSet.of(EN_VERIFICATION, VISE, REJETEE, CLOTUREE)),
-            Map.entry(EN_VERIFICATION, EnumSet.of(INCOMPLETE, VISE, EN_CONTROLE_DGD, VALIDEE, REJETEE, CLOTUREE)),
+            // Circuit « Trésor » : la DGTCP peut envoyer le dossier en correction à la Douane, qui le
+            // lui renvoie en EN_VERIFICATION ; VISE est alors la liquidation validée par la DGTCP.
+            Map.entry(EN_VERIFICATION, EnumSet.of(INCOMPLETE, VISE, EN_CONTROLE_DGD, EN_CORRECTION_DGD, VALIDEE, REJETEE, CLOTUREE)),
+            Map.entry(EN_CORRECTION_DGD, EnumSet.of(EN_VERIFICATION, REJETEE, CLOTUREE)),
             // Douane : le visa DGD conclut le contrôle. L'auto-transition autorise une ré-annotation
             // du bulletin tant que l'entreprise n'a pas saisi le chèque.
-            Map.entry(VISE, EnumSet.of(VISE, INCOMPLETE, CHEQUE_SAISI, VALIDEE, LIQUIDEE, REJETEE, CLOTUREE)),
+            // Circuit « Trésor » : sans part à payer, la DGTCP saisit ses quittances dès la liquidation
+            // validée (VISE → QUITTANCES_ENREGISTREES), sans l'étape « envoi au Trésor ».
+            Map.entry(VISE, EnumSet.of(VISE, INCOMPLETE, CHEQUE_SAISI, QUITTANCES_ENREGISTREES, VALIDEE, LIQUIDEE, REJETEE, CLOTUREE)),
             // Nouveau workflow douane — EN_CONTROLE_DGD peut se ré-annoter (auto-transition DGD)
             // CHEQUE_SAISI reste atteignable depuis EN_CONTROLE_DGD pour les dossiers antérieurs à
             // l'introduction de VISE ; le service exige alors qu'un visa DGD existe.
@@ -39,7 +44,8 @@ public class UtilisationCreditWorkflow {
             // crédit est débité (liquidation) avant que le Président n'émette le certificat, pour
             // que celui-ci porte les montants définitifs. TRANSMISE_AU_PRESIDENT reste atteignable
             // d'ici pour les dossiers engagés sous l'ancien ordre.
-            Map.entry(CHEQUE_SAISI, EnumSet.of(INCOMPLETE, ENVOYEE_AU_TRESOR, TRANSMISE_AU_PRESIDENT, REJETEE, CLOTUREE)),
+            // Circuit « Trésor » : CHEQUE_SAISI → QUITTANCES_ENREGISTREES, la DGTCP étant le Trésor.
+            Map.entry(CHEQUE_SAISI, EnumSet.of(INCOMPLETE, ENVOYEE_AU_TRESOR, QUITTANCES_ENREGISTREES, TRANSMISE_AU_PRESIDENT, REJETEE, CLOTUREE)),
             Map.entry(TRANSMISE_AU_PRESIDENT, EnumSet.of(CERTIFICAT_EMIS, INCOMPLETE, REJETEE, CLOTUREE)),
             Map.entry(ENVOYEE_AU_TRESOR, EnumSet.of(QUITTANCES_ENREGISTREES, REJETEE, CLOTUREE)),
             Map.entry(QUITTANCES_ENREGISTREES, EnumSet.of(LIQUIDEE, REJETEE, CLOTUREE)),
