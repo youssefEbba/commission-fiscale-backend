@@ -1004,13 +1004,51 @@ public class CertificatCreditService {
         }
         CertificatCredit entity = repository.findById(id)
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
+        if (entity.getStatut() == StatutCertificat.EN_VALIDATION_PRESIDENT && entity.circuitTresor()) {
+            // Idempotence : un double clic ne doit pas produire un 409.
+            return toDto(entity);
+        }
+        entity = transmettreAuPresident(entity, certificatASigner, user);
+
+        CertificatCreditDto result = toDto(entity);
+        auditService.log(AuditAction.UPDATE, "CertificatCredit", String.valueOf(id),
+                java.util.Map.of("evenement", "Crédit ouvert par le Trésor, certificat transmis au Président",
+                        "statut", StatutCertificat.EN_VALIDATION_PRESIDENT.name()));
+        workflowNotificationHelper.certificatStatut(entity, StatutCertificat.EN_VALIDATION_PRESIDENT.name(), user, null);
+        return result;
+    }
+
+    /**
+     * Circuit « Trésor » : l'administrateur ouvre le crédit et transmet le certificat au Président à
+     * la place de la DGTCP (absence, compte bloqué). Mêmes contrôles que {@link #ouvrirEtTransmettre}
+     * (montants renseignés, aucune demande de pièce ouverte) ; motif obligatoire, tracé au journal
+     * d'audit comme les autres gestes de l'administrateur.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public CertificatCreditDto adminOuvrirEtTransmettre(Long id, org.springframework.web.multipart.MultipartFile certificatASigner,
+                                                        String motif, AuthenticatedUser user) throws java.io.IOException {
+        assertAdminOverride(user, motif);
+        CertificatCredit entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
+        if (entity.getStatut() == StatutCertificat.EN_VALIDATION_PRESIDENT && entity.circuitTresor()) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le certificat est déjà transmis au Président");
+        }
+        entity = transmettreAuPresident(entity, certificatASigner, user);
+
+        CertificatCreditDto result = toDto(entity);
+        auditService.log(AuditAction.ADMIN_CORRECTION, "CertificatCredit", String.valueOf(id), result, motif);
+        workflowNotificationHelper.certificatStatut(entity, StatutCertificat.EN_VALIDATION_PRESIDENT.name(), user, null);
+        return result;
+    }
+
+    /** Contrôles et transition communs à la transmission par la DGTCP et par l'administrateur. */
+    private CertificatCredit transmettreAuPresident(CertificatCredit entity,
+                                                    org.springframework.web.multipart.MultipartFile certificatASigner,
+                                                    AuthenticatedUser user) throws java.io.IOException {
+        Long id = entity.getId();
         if (!entity.circuitTresor()) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Ce dossier a été déposé avant le circuit Trésor : il suit l'ancien circuit (visas DGI, DGD et DGTCP)");
-        }
-        // Idempotence : un double clic ne doit pas produire un 409.
-        if (entity.getStatut() == StatutCertificat.EN_VALIDATION_PRESIDENT) {
-            return toDto(entity);
         }
         if (entity.getStatut() != StatutCertificat.EN_CONTROLE && entity.getStatut() != StatutCertificat.A_RECONTROLER) {
             throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
@@ -1033,14 +1071,7 @@ public class CertificatCreditService {
 
         workflow.validateTransition(entity.getStatut(), StatutCertificat.EN_VALIDATION_PRESIDENT);
         entity.setStatut(StatutCertificat.EN_VALIDATION_PRESIDENT);
-        entity = repository.save(entity);
-
-        CertificatCreditDto result = toDto(entity);
-        auditService.log(AuditAction.UPDATE, "CertificatCredit", String.valueOf(id),
-                java.util.Map.of("evenement", "Crédit ouvert par le Trésor, certificat transmis au Président",
-                        "statut", StatutCertificat.EN_VALIDATION_PRESIDENT.name()));
-        workflowNotificationHelper.certificatStatut(entity, StatutCertificat.EN_VALIDATION_PRESIDENT.name(), user, null);
-        return result;
+        return repository.save(entity);
     }
 
     @Transactional

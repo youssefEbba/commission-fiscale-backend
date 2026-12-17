@@ -631,6 +631,9 @@ public class UtilisationCreditOperations {
      * déclaratifs douaniers) : ne touche ni au certificat/entreprise liés, ni aux lignes de
      * bulletin déjà liquidées. Motif obligatoire, journalisée dans l'audit sous
      * {@link AuditAction#ADMIN_CORRECTION}.
+     *
+     * <p>Sur une TVA intérieure, le montant corrigé est aussi la TVA retenue au calcul (anomalie
+     * A120) : voir {@link #corrigerMontantTvaInterieureAdmin}.
      */
     @Transactional
     public UtilisationCreditDto adminCorrectInfo(Long id, AdminCorrectionUtilisationRequest request, String motif, AuthenticatedUser user) {
@@ -639,7 +642,11 @@ public class UtilisationCreditOperations {
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Utilisation de crédit non trouvée: " + id));
 
         if (request.getMontant() != null) {
-            entity.setMontant(request.getMontant());
+            if (entity instanceof UtilisationTVAInterieure t) {
+                corrigerMontantTvaInterieureAdmin(t, request.getMontant());
+            } else {
+                entity.setMontant(request.getMontant());
+            }
         }
         if (entity instanceof UtilisationDouaniere d) {
             if (request.getNumerosDeclaration() != null || request.getNumeroDeclaration() != null) {
@@ -659,6 +666,51 @@ public class UtilisationCreditOperations {
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.ADMIN_CORRECTION, "UtilisationCredit", String.valueOf(id), result, motif);
         return result;
+    }
+
+    /**
+     * Anomalie A120 : la correction ne changeait que le montant affiché, et l'apurement comme le
+     * recalcul retiraient toujours l'ancienne TVA du crédit intérieur.
+     *
+     * <p>Le montant corrigé devient la TVA retenue. Avant le débit, l'apurement l'utilisera. Après
+     * le débit, la TVA est réimputée par la règle de l'apurement depuis le solde d'avant cette
+     * utilisation, et le crédit est ajusté de l'écart — comme la correction du Président. Un
+     * certificat d'utilisation déjà émis n'est pas régénéré.
+     */
+    private void corrigerMontantTvaInterieureAdmin(UtilisationTVAInterieure t, BigDecimal nouvelleTva) {
+        if (!t.creditDebite()) {
+            t.setMontant(nouvelleTva);
+            t.setMontantTVA(nouvelleTva);
+            return;
+        }
+        if (t.getSoldeTVAAvant() == null || t.getSoldeTVAApres() == null) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Cette utilisation est débitée sans solde avant et après enregistré : le montant ne peut pas "
+                            + "être recalculé. Corrigez le solde du crédit par la correction administrateur du crédit.");
+        }
+        CertificatCredit certificat = certificatRepository.findById(t.getCertificatCredit().getId())
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé"));
+        reimputerTvaInterieureDebitee(t, certificat, nouvelleTva);
+        t.setMontant(nouvelleTva);
+        certificatRepository.save(certificat);
+    }
+
+    /**
+     * Réimpute la TVA d'une utilisation intérieure déjà débitée, depuis le solde d'avant cette
+     * utilisation, et ajuste le solde intérieur du crédit de l'écart. Refuse un solde négatif.
+     */
+    private static void reimputerTvaInterieureDebitee(UtilisationTVAInterieure t, CertificatCredit certificat,
+                                                      BigDecimal nouvelleTva) {
+        ImputationTva imputation = imputerTva(nz(t.getSoldeTVAAvant()), nouvelleTva);
+        BigDecimal nouveauSoldeCredit = nz(certificat.getSoldeTVA()).add(imputation.soldeApres()).subtract(nz(t.getSoldeTVAApres()));
+        if (nouveauSoldeCredit.signum() < 0) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Solde TVA du crédit insuffisant pour cette correction (il deviendrait "
+                            + MontantsTexte.mru(nouveauSoldeCredit) + ")");
+        }
+        t.setMontantTVA(nouvelleTva);
+        appliquerImputationTva(t, imputation);
+        certificat.setSoldeTVA(nouveauSoldeCredit);
     }
 
     private void assertAdminOverride(AuthenticatedUser user, String motif) {
@@ -1029,26 +1081,16 @@ public class UtilisationCreditOperations {
         if (nouvelleCollectee.signum() < 0) {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Les montants ne peuvent pas être négatifs");
         }
-        BigDecimal soldeAvant = nz(t.getSoldeTVAAvant());
-        BigDecimal ancienSoldeApres = nz(t.getSoldeTVAApres());
-        ImputationTva imputation = imputerTva(soldeAvant, nouvelleCollectee);
-        BigDecimal nouveauSoldeCredit = nz(certificat.getSoldeTVA()).add(imputation.soldeApres()).subtract(ancienSoldeApres);
-        if (nouveauSoldeCredit.signum() < 0) {
-            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                    "Solde TVA du crédit insuffisant pour cette correction (il deviendrait "
-                            + MontantsTexte.mru(nouveauSoldeCredit) + ")");
-        }
         BigDecimal imputeAvant = nz(t.getCreditInterieurUtilise());
+        boolean montantSuitLaTva = t.getMontant() != null && t.getMontant().compareTo(collectee) == 0;
+        reimputerTvaInterieureDebitee(t, certificat, nouvelleCollectee);
         avant.put("montantTVA", collectee);
         avant.put("creditInterieurUtilise", imputeAvant);
         apres.put("montantTVA", nouvelleCollectee);
-        apres.put("creditInterieurUtilise", imputation.creditUtilise());
-        if (t.getMontant() != null && t.getMontant().compareTo(collectee) == 0) {
+        apres.put("creditInterieurUtilise", t.getCreditInterieurUtilise());
+        if (montantSuitLaTva) {
             t.setMontant(nouvelleCollectee);
         }
-        t.setMontantTVA(nouvelleCollectee);
-        appliquerImputationTva(t, imputation);
-        certificat.setSoldeTVA(nouveauSoldeCredit);
         return imputeAvant;
     }
 
