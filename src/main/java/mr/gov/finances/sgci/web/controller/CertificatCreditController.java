@@ -297,6 +297,22 @@ public class CertificatCreditController {
     }
 
     /**
+     * Circuit « Trésor » : ouverture du crédit et transmission du certificat au Président par
+     * l'administrateur, à la place de la DGTCP. Le fichier est le certificat à signer généré à
+     * l'écran ; motif obligatoire.
+     */
+    @PostMapping(value = "/{id}/transmission-president/admin", consumes = "multipart/form-data")
+    @PreAuthorize("hasAuthority('certificat.visa.admin_override')")
+    public CertificatCreditDto adminOuvrirEtTransmettre(
+            @PathVariable Long id,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam String motif,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) throws IOException {
+        return service.adminOuvrirEtTransmettre(id, file, motif, user);
+    }
+
+    /**
      * Ouverture du crédit prononcée par l'administrateur à la place du Président ou de la DGTCP.
      *
      * <p>Action volontairement distincte du visa administrateur : elle initialise les soldes, donc

@@ -18,6 +18,7 @@ import mr.gov.finances.sgci.repository.UtilisationCreditRepository;
 import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.service.DecisionUtilisationCreditService;
 import mr.gov.finances.sgci.service.UtilisationCreditService;
+import mr.gov.finances.sgci.web.dto.AdminCorrectionUtilisationRequest;
 import mr.gov.finances.sgci.web.dto.ModificationMontantsPresidentRequest;
 import mr.gov.finances.sgci.web.dto.UtilisationCreditDto;
 import mr.gov.finances.sgci.web.exception.ApiException;
@@ -54,12 +55,14 @@ class UtilisationDebitAvantCertificatIT {
 
     private AuthenticatedUser dgtcp;
     private AuthenticatedUser president;
+    private AuthenticatedUser admin;
     private CertificatCredit cert;
 
     @BeforeEach
     void setUp() {
         dgtcp = compte("dgtcp");
         president = compte("president");
+        admin = compte("admin");
     }
 
     // ── douane ─────────────────────────────────────────────────────────────────────────────────
@@ -161,6 +164,73 @@ class UtilisationDebitAvantCertificatIT {
 
         emettre(u);
         assertThat(service.cloturer(u.getId(), null, dgtcp).getStatut()).isEqualTo(StatutUtilisation.CLOTUREE);
+    }
+
+    // ── correction administrateur du montant (anomalie A120) ───────────────────────────────────
+
+    @Test
+    @Transactional
+    void correctionAdmin_avantApurement_laTvaCorrigeeEstCelleQuiEstRetiree() {
+        preparerCredit();
+        UtilisationTVAInterieure u = tvaAu(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE, BigDecimal.valueOf(400));
+
+        UtilisationCreditDto corrige = service.adminCorrectInfo(u.getId(),
+                AdminCorrectionUtilisationRequest.builder().montant(BigDecimal.valueOf(300)).build(), "Facture rectifiée", admin);
+        assertThat(corrige.getMontant()).isEqualByComparingTo("300");
+        assertThat(corrige.getMontantTVAInterieure()).as("la TVA retenue suit la correction").isEqualByComparingTo("300");
+
+        UtilisationCreditDto apuree = service.apurerTVAInterieure(u.getId(), null, dgtcp);
+        assertThat(apuree.getCreditInterieurUtilise()).isEqualByComparingTo("300");
+        assertThat(credit().getSoldeTVA()).isEqualByComparingTo("1700");   // 2 000 − 300, et non 2 000 − 400
+    }
+
+    /** Le cas DU-0502-11-2026 : TVA supérieure au crédit, puis montant corrigé après le certificat. */
+    @Test
+    @Transactional
+    void correctionAdmin_apresDebitEtCertificat_recalculeLUtilisationEtLeCredit() {
+        preparerCredit();
+        UtilisationTVAInterieure u = tvaAu(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE, BigDecimal.valueOf(2500));
+        UtilisationCreditDto apuree = service.apurerTVAInterieure(u.getId(), null, dgtcp);
+        assertThat(apuree.getCreditInterieurUtilise()).isEqualByComparingTo("2000");
+        assertThat(apuree.getPaiementEntreprise()).isEqualByComparingTo("500");
+        assertThat(credit().getSoldeTVA()).isEqualByComparingTo("0");
+        service.transmettreAuPresident(u.getId(), dgtcp);
+        emettre(u);
+
+        UtilisationCreditDto corrige = service.adminCorrectInfo(u.getId(),
+                AdminCorrectionUtilisationRequest.builder().montant(BigDecimal.valueOf(300)).build(), "Montant de la facture", admin);
+
+        assertThat(corrige.getMontant()).isEqualByComparingTo("300");
+        assertThat(corrige.getMontantTVAInterieure()).isEqualByComparingTo("300");
+        assertThat(corrige.getCreditInterieurUtilise()).isEqualByComparingTo("300");
+        assertThat(corrige.getPaiementEntreprise()).as("plus rien à payer").isEqualByComparingTo("0");
+        assertThat(corrige.getSoldeTVAAvant()).isEqualByComparingTo("2000");
+        assertThat(corrige.getSoldeTVAApres()).isEqualByComparingTo("1700");
+        assertThat(corrige.getStatut()).isEqualTo(StatutUtilisation.CERTIFICAT_EMIS);
+        assertThat(credit().getSoldeTVA()).isEqualByComparingTo("1700");
+    }
+
+    @Test
+    @Transactional
+    void correctionAdmin_apresDebit_refuseUnSoldeNegatif_etNeTouchePasLaDouane() {
+        preparerCredit();
+        UtilisationTVAInterieure u = tvaAu(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE, BigDecimal.valueOf(400));
+        service.apurerTVAInterieure(u.getId(), null, dgtcp);          // solde après : 1 600
+        CertificatCredit c = credit();
+        c.setSoldeTVA(BigDecimal.ZERO);                                  // consommé depuis par d'autres utilisations
+        certificatRepository.saveAndFlush(c);
+
+        assertThatThrownBy(() -> service.adminCorrectInfo(u.getId(),
+                AdminCorrectionUtilisationRequest.builder().montant(BigDecimal.valueOf(800)).build(), "essai", admin))
+                .isInstanceOf(ApiException.class).hasMessageContaining("insuffisant");
+        assertThat(utilisationRepository.findById(u.getId()).orElseThrow().getMontant()).isEqualByComparingTo("400");
+
+        // En douane, le montant reste un montant déclaré : la liquidation part des lignes du bulletin.
+        UtilisationDouaniere d = douaneAu(StatutUtilisation.DEMANDEE);
+        UtilisationCreditDto douane = service.adminCorrectInfo(d.getId(),
+                AdminCorrectionUtilisationRequest.builder().montant(BigDecimal.valueOf(900)).build(), "Déclaration rectifiée", admin);
+        assertThat(douane.getMontant()).isEqualByComparingTo("900");
+        assertThat(credit().getSoldeCordon()).isEqualByComparingTo("10000");
     }
 
     // ── garde-fous ─────────────────────────────────────────────────────────────────────────────

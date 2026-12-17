@@ -509,7 +509,8 @@ public class DecisionCertificatCreditService {
                     && d.getDecision() == DecisionCorrectionType.REJET_TEMP
                     && d.getRejetTempStatus() == RejetTempStatus.OUVERT);
 
-            builder.requis(requiredRoles.contains(role))
+            // Circuit « Trésor » : aucun visa attendu des directions (le Trésor transmet seul).
+            builder.requis(!certificat.circuitTresor() && requiredRoles.contains(role))
                     .pose(visa != null)
                     .rejetTempOuvert(rejetOuvert);
             if (visa != null) {

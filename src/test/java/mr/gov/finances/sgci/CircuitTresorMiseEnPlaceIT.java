@@ -178,6 +178,68 @@ class CircuitTresorMiseEnPlaceIT {
                 .isEqualTo(StatutCertificat.INCOMPLETE);
     }
 
+    /** A118 : si le Trésor ne peut pas agir, l'administrateur mène le dossier jusqu'au Président. */
+    @Test
+    @Transactional
+    void lAdministrateur_saisitLesMontantsPuisTransmet_aLaPlaceDuTresor() throws Exception {
+        CertificatCredit c = certificat(true);
+        AuthenticatedUser admin = compte("admin");
+
+        assertThatThrownBy(() -> service.adminOuvrirEtTransmettre(c.getId(), pdf(), "Trésor absent", admin))
+                .as("montants absents").isInstanceOf(ApiException.class).hasMessageContaining("montant");
+
+        service.adminRenseignerMontants(c.getId(), UpdateCertificatCreditMontantsRequest.builder()
+                .montantCordon(BigDecimal.valueOf(1000)).montantTVAInterieure(BigDecimal.valueOf(500))
+                .droitsEtTaxesDouaneHorsTva(BigDecimal.valueOf(600)).taxesConsommation(BigDecimal.ZERO)
+                .tvaImportationDouane(BigDecimal.valueOf(400)).tvaCollecteeTravaux(BigDecimal.valueOf(900))
+                .build(), "Trésor absent", admin);
+        assertThat(certificatRepository.findById(c.getId()).orElseThrow().getMontantCordon())
+                .isEqualByComparingTo("1000");
+
+        assertThatThrownBy(() -> service.adminOuvrirEtTransmettre(c.getId(), pdf(), " ", admin))
+                .as("motif obligatoire").isInstanceOf(ApiException.class).hasMessageContaining("motif");
+        assertThatThrownBy(() -> service.adminOuvrirEtTransmettre(c.getId(), pdf(), "Trésor absent", compte("dgtcp")))
+                .as("réservé à l'administrateur").isInstanceOf(ApiException.class);
+
+        assertThat(service.adminOuvrirEtTransmettre(c.getId(), pdf(), "Trésor absent", admin).getStatut())
+                .isEqualTo(StatutCertificat.EN_VALIDATION_PRESIDENT);
+        assertThat(documentRepository.findByCertificatCreditIdAndCodeDocumentAndActifTrue(c.getId(),
+                "CERTIFICAT_CREDIT_A_SIGNER")).isPresent();
+        assertThat(notifications("president", c)).as("le Président est appelé à signer")
+                .anyMatch(m -> m.contains("certificat à signer"));
+        assertThatThrownBy(() -> service.adminOuvrirEtTransmettre(c.getId(), pdf(), "Trésor absent", admin))
+                .as("déjà transmis").isInstanceOf(ApiException.class).hasMessageContaining("déjà transmis");
+    }
+
+    @Test
+    @Transactional
+    void lAdministrateur_neTransmetPas_unDossierDeLAncienCircuit() throws Exception {
+        CertificatCredit c = certificat(false);
+        renseignerMontants(c);
+        assertThatThrownBy(() -> service.adminOuvrirEtTransmettre(c.getId(), pdf(), "Trésor absent", compte("admin")))
+                .isInstanceOf(ApiException.class).hasMessageContaining("ancien circuit");
+    }
+
+    /** A118 : l'écran de l'administrateur ne doit plus proposer de visa des directions. */
+    @Test
+    @Transactional
+    void aucunVisaDesDirections_nEstRequis_dansLaListeDesVisas() {
+        CertificatCredit c = certificat(true);
+        var statuts = decisionService.visaStatuts(c.getId());
+        assertThat(statuts).filteredOn(v -> v.getRole() != Role.PRESIDENT)
+                .isNotEmpty().allSatisfy(v -> {
+                    assertThat(v.isRequis()).as("%s", v.getRole()).isFalse();
+                    assertThat(v.isVisableParAdmin()).as("%s", v.getRole()).isFalse();
+                });
+        assertThat(statuts).filteredOn(v -> v.getRole() == Role.PRESIDENT).singleElement()
+                .satisfies(v -> assertThat(v.isRequis()).isTrue());
+
+        CertificatCredit ancien = certificat(false);
+        assertThat(decisionService.visaStatuts(ancien.getId()))
+                .as("ancien circuit : les directions restent requises")
+                .anyMatch(v -> v.getRole() == Role.DGTCP && v.isRequis());
+    }
+
     @Test
     void laPieceASigner_neSeMontreJamaisALEntreprise() {
         assertThat(visibiliteDocumentService.visiblePour(ProcessusDocument.MISE_EN_PLACE_CI,
