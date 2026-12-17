@@ -78,6 +78,8 @@ public class SeedRbac {
         createPermission("signature.manage", "Gérer les images de signature PNG (créer/remplacer/désactiver) — sa propre signature, ou toute signature pour ADMIN_SI");
         createPermission("parametre.manage",
                 "Gérer le paramétrage de l'application (coordonnées de contact du pied de page)");
+        createPermission("document.textes.manage",
+                "Modifier les textes des documents de sortie (lettre d'adoption, certificat de crédit d'impôt, certificats d'utilisation) ou rétablir le texte d'origine");
         createPermission("certificat.admin_override", "Corriger un document ou une information d'un certificat de crédit, à tout moment (ADMIN_SI, motif obligatoire)");
         createPermission("certificat.visa.admin_override", "Viser un certificat de crédit à la place d'un membre de la commission (DGI/DGD/DGTCP) ou valider à la place du Président (ADMIN_SI, motif obligatoire, certificat signé téléversé)");
         // Séparée de la précédente : l'ouverture du crédit initialise les soldes, donc produit un
@@ -672,6 +674,7 @@ public class SeedRbac {
         "modification.admin_override",
         "signature.manage",
         "parametre.manage",
+        "document.textes.manage",
         "document.requirements.view",
         "document.types.view",
         "document.types.manage",
