@@ -22,8 +22,8 @@ public class EntrepriseController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('entreprise.list')")
-    public List<EntrepriseDto> getAll() {
-        return service.findAll();
+    public List<EntrepriseDto> getAll(@AuthenticationPrincipal AuthenticatedUser user) {
+        return service.findAll(user);
     }
 
     @GetMapping("/me")

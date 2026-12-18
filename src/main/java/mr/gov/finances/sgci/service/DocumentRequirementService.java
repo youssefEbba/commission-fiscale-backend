@@ -198,6 +198,7 @@ public class DocumentRequirementService {
                 .id(e.getId())
                 .processus(e.getProcessus())
                 .codeDocument(e.getCodeDocument())
+                .typeDocument(typeDocumentConvention(e))
                 .libelle(libelle)
                 .obligatoire(e.getObligatoire())
                 .typesAutorises(e.getTypesAutorises())
@@ -208,5 +209,17 @@ public class DocumentRequirementService {
                 .actif(e.estActif())
                 .pieceDuCircuit(PiecesDuCircuit.exigeeParLeCircuit(e.getCodeDocument()))
                 .build();
+    }
+
+    private static String typeDocumentConvention(DocumentRequirement e) {
+        if (e.getProcessus() == null || !e.getProcessus().name().startsWith("CONVENTION")) {
+            return null;
+        }
+        for (mr.gov.finances.sgci.domain.enums.TypeDocumentConvention t : mr.gov.finances.sgci.domain.enums.TypeDocumentConvention.values()) {
+            if (t.name().equals(e.getCodeDocument())) {
+                return t.name();
+            }
+        }
+        return mr.gov.finances.sgci.domain.enums.TypeDocumentConvention.AUTRE.name();
     }
 }

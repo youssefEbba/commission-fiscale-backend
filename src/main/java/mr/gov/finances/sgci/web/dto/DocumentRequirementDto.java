@@ -19,6 +19,12 @@ public class DocumentRequirementDto {
     private Long id;
     private ProcessusDocument processus;
     private String codeDocument;
+    /**
+     * Pour une convention : le type sous lequel la pièce s'envoie ({@code TypeDocumentConvention}),
+     * le code s'il en est un, sinon {@code AUTRE}. Absent, le formulaire de convention écartait
+     * toute la configuration GED (recette, R42). {@code null} pour les autres processus.
+     */
+    private String typeDocument;
     private String libelle;
     private Boolean obligatoire;
     private Set<TypeFichierAutorise> typesAutorises;

@@ -70,6 +70,7 @@ public class CertificatCreditService {
     private static final BigDecimal RECAP_TOLERANCE_MRU = new BigDecimal("1");
 
     private final CertificatCreditRepository repository;
+    private final mr.gov.finances.sgci.repository.SousTraitanceRepository sousTraitanceRepository;
     private final DemandeCorrectionRepository demandeCorrectionRepository;
     private final EntrepriseRepository entrepriseRepository;
     private final UtilisateurRepository utilisateurRepository;
@@ -88,6 +89,7 @@ public class CertificatCreditService {
     private final UtilisationCreditEligibilityHelper utilisationEligibilityHelper;
     private final VisaRequirementResolver visaRequirementResolver;
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
+    private final NumerotationDossiersService numerotation;
     private final GroupementService groupementService;
     private final mr.gov.finances.sgci.repository.AvenantRepository avenantRepository;
     private final mr.gov.finances.sgci.domain.circuit.CircuitTresorActivation circuitTresorActivation;
@@ -215,6 +217,8 @@ public class CertificatCreditService {
     public CertificatCreditFicheDto getFicheByReference(String reference, AuthenticatedUser user) {
         CertificatCredit c = repository.findByReference(reference)
                 .or(() -> repository.findByReference(FormatReference.convertirAncienFormat(reference)))
+                // Référence du dépôt, remplacée à l'ouverture par le numéro du crédit (52/2026).
+                .or(() -> repository.findFirstByReferenceDepotIgnoreCase(reference))
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
                         "Certificat de crédit non trouvé pour la référence: " + reference));
         if (user != null && !canAccessCertificat(c.getId(), user)) {
@@ -418,7 +422,17 @@ public class CertificatCreditService {
             if (entId == null) {
                 throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Aucune entreprise liée à l'utilisateur");
             }
-            base = repository.findByEntrepriseIdOrderByDateEmissionDescIdDesc(entId);
+            // Ses crédits de titulaire, puis ceux dont elle est sous-traitante autorisée : le compte
+            // d'une entreprise sous-traitante est un compte « Entreprise » (recette, R19).
+            base = new java.util.ArrayList<>(repository.findByEntrepriseIdOrderByDateEmissionDescIdDesc(entId));
+            for (CertificatCredit c : sousTraitanceRepository.findCertificatsAutorisesPourSousTraitant(entId)) {
+                if (base.stream().noneMatch(b -> b.getId().equals(c.getId()))) {
+                    base.add(c);
+                }
+            }
+        } else if (role == Role.SOUS_TRAITANT) {
+            Long entId = effectiveIdentityService.resolveEntrepriseId(user, u);
+            base = entId == null ? List.of() : sousTraitanceRepository.findCertificatsAutorisesPourSousTraitant(entId);
         } else {
             if (statut == null) {
                 return repository.findAllByOrderByDateEmissionDescIdDesc();
@@ -466,10 +480,18 @@ public class CertificatCreditService {
             if (entId == null) {
                 return false;
             }
-            return repository.findById(certificatId)
+            boolean titulaire = repository.findById(certificatId)
                     .map(c -> c.getEntreprise() != null
                             && c.getEntreprise().getId().equals(entId))
                     .orElse(false);
+            return titulaire || sousTraitanceRepository.findByCertificatCreditIdAndSousTraitantEntrepriseIdAndStatut(
+                    certificatId, entId, mr.gov.finances.sgci.domain.enums.StatutSousTraitance.AUTORISEE).isPresent();
+        }
+
+        if (user.getRole() == Role.SOUS_TRAITANT) {
+            Long entId = effectiveIdentityService.resolveEntrepriseId(user, u);
+            return entId != null && sousTraitanceRepository.findByCertificatCreditIdAndSousTraitantEntrepriseIdAndStatut(
+                    certificatId, entId, mr.gov.finances.sgci.domain.enums.StatutSousTraitance.AUTORISEE).isPresent();
         }
 
         return true;
@@ -1041,6 +1063,47 @@ public class CertificatCreditService {
         return result;
     }
 
+    /**
+     * Circuit « Trésor » : numéro du crédit demandé par l'écran juste avant de générer le certificat à
+     * signer, pour qu'il y soit imprimé ({@code 52/2026}). Mêmes conditions que l'ouverture (dossier pris en
+     * charge, montants renseignés, aucune demande de pièce ouverte). Idempotent : un dossier déjà numéroté
+     * garde son numéro.
+     */
+    @Transactional
+    public CertificatCreditDto attribuerNumero(Long id, AuthenticatedUser user) {
+        if (user == null || (user.getRole() != Role.DGTCP && user.getRole() != Role.ADMIN_SI)) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "Le numéro du crédit est attribué par la DGTCP à l'ouverture du crédit");
+        }
+        CertificatCredit entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Certificat de crédit non trouvé: " + id));
+        if (NumerotationDossiersService.estNumeroCredit(entity.getReference())) {
+            return toDto(entity);
+        }
+        if (!entity.circuitTresor()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Ce dossier suit l'ancien circuit : son numéro est attribué à l'ouverture du crédit");
+        }
+        if (entity.getStatut() != StatutCertificat.EN_CONTROLE && entity.getStatut() != StatutCertificat.A_RECONTROLER) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Le dossier doit être pris en charge par la DGTCP (en contrôle). Statut actuel : " + entity.getStatut());
+        }
+        boolean rejetOuvert = !decisionCertificatCreditRepository.findByCertificatCreditIdAndDecisionAndRejetTempStatus(
+                id, mr.gov.finances.sgci.domain.enums.DecisionCorrectionType.REJET_TEMP,
+                mr.gov.finances.sgci.domain.enums.RejetTempStatus.OUVERT).isEmpty();
+        if (rejetOuvert) {
+            throw ApiException.conflict(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Une demande de pièce est encore ouverte : le crédit ne peut pas être ouvert avant sa résolution");
+        }
+        assertMontantsRenseignes(entity);
+        String depot = entity.getReference();
+        numerotation.numeroterCredit(entity);
+        auditService.log(AuditAction.UPDATE, "CertificatCredit", String.valueOf(id),
+                java.util.Map.of("evenement", "Numéro du crédit attribué à l'ouverture",
+                        "referenceDepot", depot == null ? "" : depot, "numero", entity.getReference()));
+        return toDto(entity);
+    }
+
     /** Contrôles et transition communs à la transmission par la DGTCP et par l'administrateur. */
     private CertificatCredit transmettreAuPresident(CertificatCredit entity,
                                                     org.springframework.web.multipart.MultipartFile certificatASigner,
@@ -1069,6 +1132,8 @@ public class CertificatCreditService {
 
         documentService.upload(id, "CERTIFICAT_CREDIT_A_SIGNER", null, certificatASigner, user);
 
+        // Le Trésor ouvre le crédit : il reçoit son numéro (s'il ne l'a pas demandé avant de générer le certificat).
+        numerotation.numeroterCredit(entity);
         workflow.validateTransition(entity.getStatut(), StatutCertificat.EN_VALIDATION_PRESIDENT);
         entity.setStatut(StatutCertificat.EN_VALIDATION_PRESIDENT);
         return repository.save(entity);
@@ -1127,6 +1192,8 @@ public class CertificatCreditService {
      */
     private void applyOuvertureInitialisation(CertificatCredit entity) {
         assertMontantsRenseignes(entity);
+        // Dossiers de l'ancien circuit : le numéro arrive à l'ouverture (le circuit Trésor l'a reçu à la transmission).
+        numerotation.numeroterCredit(entity);
         if (entity.getDateMiseEnPlace() == null) {
             entity.setDateMiseEnPlace(Instant.now());
         }
@@ -1557,6 +1624,7 @@ public class CertificatCreditService {
                 .id(c.getId())
                 .numero(c.getNumero())
                 .reference(c.getReference())
+                .referenceDepot(c.getReferenceDepot())
                 .dateEmission(c.getDateEmission())
                 .dateValidite(c.getDateValidite())
                 .dateMiseEnPlace(c.getDateMiseEnPlace())

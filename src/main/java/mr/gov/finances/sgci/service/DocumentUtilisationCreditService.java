@@ -89,8 +89,10 @@ public class DocumentUtilisationCreditService {
                         RejetTempStatus.OUVERT
                 ).stream().anyMatch(d -> d.getDocumentsDemandes() != null && d.getDocumentsDemandes().contains(codeDocument));
 
+        // Le formulaire de correction dépose la pièce sans message : la réponse au rejet en porte un
+        // par défaut, au lieu de refuser un dépôt que rien ne permettait de compléter (recette, R10).
         if (askedByOpenRejetTemp && (message == null || message.isBlank())) {
-            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le message de réponse est obligatoire");
+            message = "Pièce corrigée déposée : " + codeDocument;
         }
 
         String originalFilename = file.getOriginalFilename();

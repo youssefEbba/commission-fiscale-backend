@@ -21,6 +21,8 @@ public class DemandeCorrectionDto {
     private String numero;
     /** Référence lisible standardisée (ex. DC-001-01/2025). */
     private String reference;
+    /** Référence du dépôt, remplacée par le numéro du crédit (ex. {@code CR-0003-12-2026} devenue {@code 52/2026}). */
+    private String referenceDepot;
     private Instant dateDepot;
     /** Intitulé libre du marché / convention saisi à la demande. */
     private String intituleMarche;

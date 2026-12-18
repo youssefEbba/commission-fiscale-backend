@@ -154,7 +154,22 @@ public class XlsxReportWriter {
      * <p>Excel plafonne \u00e0 31 caract\u00e8res et refuse certains signes ; deux feuilles de m\u00eame nom font
      * \u00e9chouer l'\u00e9criture enti\u00e8re, et nos titres de sections se ressemblent par construction.
      */
+    /**
+     * Noms d'onglet courts des sections dont le titre dépasse les 31 caractères d'Excel : coupé,
+     * « Impact : délais moyens de traitement par phase » devenait « Impact - délais moyens de »
+     * (recette, R34).
+     */
+    private static final java.util.Map<String, String> NOMS_COURTS = java.util.Map.of(
+            "Impact : demandes traitées et taux de décision", "Demandes et décisions",
+            "Impact : délais moyens de traitement par phase", "Délais par phase",
+            "Impact : montants et utilisation effective des crédits", "Montants et utilisation",
+            "Impact : avant et après la digitalisation", "Avant et après",
+            "Bénéficiaires par nature, catégorie, secteur et financement", "Bénéficiaires par nature");
+
     private String nomUnique(String titre, Set<String> deja) {
+        if (titre != null && NOMS_COURTS.containsKey(titre.trim())) {
+            titre = NOMS_COURTS.get(titre.trim());
+        }
         // Excel interdit « : / \ ? * [ ] » et limite le nom à 31 caractères : le séparateur devient
         // un tiret (et non trois espaces), et la coupe se fait sur un mot.
         String brut = (titre != null ? titre : "Section").replaceAll("\\s*[:\\\\/?*\\[\\]—]+\\s*", " - ")

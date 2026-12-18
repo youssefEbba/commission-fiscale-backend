@@ -49,6 +49,7 @@ public class MarcheService {
     private final MarcheRepository marcheRepository;
     private final MarcheDelegueRepository marcheDelegueRepository;
     private final DemandeCorrectionRepository demandeRepository;
+    private final mr.gov.finances.sgci.repository.CertificatCreditRepository certificatCreditRepository;
     private final ConventionRepository conventionRepository;
     private final mr.gov.finances.sgci.repository.AutoriteContractanteRepository autoriteRepository;
     private final UtilisateurRepository utilisateurRepository;
@@ -560,6 +561,41 @@ public class MarcheService {
         }
         marche = marcheRepository.save(marche);
         return toDto(marche);
+    }
+
+    /**
+     * Annule un marché, sans toucher à ses autres données.
+     *
+     * <p>L'écran envoyait le seul statut à {@code PUT /marches/{id}}, qui exige le numéro et le
+     * montant : l'annulation échouait toujours sur « Validation échouée » (recette, R41).
+     *
+     * <p>Un marché qui porte une demande de correction en cours d'instruction, ou un crédit ouvert ou
+     * en cours de mise en place, ne s'annule pas : il faut d'abord annuler la demande ou clôturer le
+     * crédit, sinon ils resteraient rattachés à un marché annulé.
+     */
+    @Transactional
+    public MarcheDto annuler(Long id, AuthenticatedUser user) {
+        Marche marche = marcheRepository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Marché non trouvé: " + id));
+        assertAccesMarche(marche, user);
+        if (marche.getStatut() == StatutMarche.ANNULE) {
+            return toDto(marche);
+        }
+        assertMarcheEditableForDonnees(marche);
+        DemandeCorrection demande = marche.getDemandeCorrection();
+        if (demande != null && demande.getStatut() != StatutDemande.ANNULEE
+                && demande.getStatut() != StatutDemande.REJETEE
+                && demande.getStatut() != StatutDemande.ADOPTEE
+                && demande.getStatut() != StatutDemande.NOTIFIEE) {
+            throw ApiException.conflict(ApiErrorCode.MARCHE_DEMANDE_ACTIVE,
+                    "Ce marché porte une demande de correction en cours d'instruction : annulez d'abord la demande.");
+        }
+        if (certificatCreditRepository.existsCreditActifSurMarche(marche.getId())) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Un crédit d'impôt est ouvert ou en cours de mise en place sur ce marché : il se clôture, le marché ne s'annule pas.");
+        }
+        marche.setStatut(StatutMarche.ANNULE);
+        return toDto(marcheRepository.save(marche));
     }
 
     /**

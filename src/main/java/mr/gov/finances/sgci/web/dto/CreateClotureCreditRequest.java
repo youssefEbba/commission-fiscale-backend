@@ -20,4 +20,7 @@ public class CreateClotureCreditRequest {
 
     @NotNull(message = "typeOperation est obligatoire")
     private TypeOperationCloture typeOperation;
+
+    /** Précision libre ; obligatoire pour le motif AUTRE. */
+    private String precisionMotif;
 }

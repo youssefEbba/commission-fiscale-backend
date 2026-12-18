@@ -29,6 +29,21 @@ public abstract class UtilisationCredit {
     @Column(unique = true)
     private String reference;
 
+    /**
+     * Référence donnée au dépôt, gardée quand le dossier reçoit le numéro de son crédit
+     * ({@code 52/2026}) : les pièces produites avant (reçu de dépôt, lettre d'adoption, certificat à
+     * signer) la portent encore. {@code null} tant que la référence n'a pas changé.
+     */
+    @Column(name = "reference_depot", length = 64)
+    private String referenceDepot;
+
+    /**
+     * Rang de l'utilisation dans son crédit (le « 3 » de {@code UT 3/52/2026}), donné au dépôt ; pour une
+     * utilisation reprise de l'archive, celui du relevé. {@code null} pour un brouillon.
+     */
+    @Column(name = "rang_credit")
+    private Integer rangCredit;
+
     private Instant dateDemande;
 
     @Column(precision = 19, scale = 4)
@@ -81,6 +96,13 @@ public abstract class UtilisationCredit {
 
     @Column(name = "date_demande_correction_dgd")
     private Instant dateDemandeCorrectionDgd;
+
+    /** Rejet définitif : motif obligatoire, lu par l'entreprise sur son dossier (recette, R23). */
+    @Column(name = "motif_rejet", length = 1000)
+    private String motifRejet;
+
+    @Column(name = "date_rejet")
+    private Instant dateRejet;
 
     /**
      * Numéro du certificat d'utilisation ({@code CU-001/2026}), attribué une seule fois par le

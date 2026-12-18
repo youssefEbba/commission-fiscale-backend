@@ -116,6 +116,7 @@ public class UtilisationCreditOperations {
     private final EffectiveIdentityService effectiveIdentityService;
     private final UtilisationCreditEligibilityHelper eligibilityHelper;
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
+    private final mr.gov.finances.sgci.service.NumerotationDossiersService numerotation;
     private final mr.gov.finances.sgci.domain.circuit.CircuitTresorActivation circuitTresorActivation;
 
     @Transactional(readOnly = true)
@@ -175,7 +176,14 @@ public class UtilisationCreditOperations {
             if (entId == null) {
                 return List.of();
             }
-            return repository.findByCertificatCredit_Entreprise_Id(entId);
+            // Les utilisations de ses crédits, et celles qu'elle a déposées comme sous-traitante.
+            List<UtilisationCredit> visibles = new java.util.ArrayList<>(repository.findByCertificatCredit_Entreprise_Id(entId));
+            for (UtilisationCredit x : repository.findByEntrepriseId(entId)) {
+                if (visibles.stream().noneMatch(v -> v.getId().equals(x.getId()))) {
+                    visibles.add(x);
+                }
+            }
+            return visibles;
         }
         if (r == Role.AUTORITE_CONTRACTANTE) {
             Long acId = effectiveIdentityService.resolveAutoriteContractanteId(auth, u);
@@ -264,6 +272,10 @@ public class UtilisationCreditOperations {
         }
         if (r == Role.SOUS_TRAITANT) {
             sousTraitanceService.assertSousTraitantEntrepriseAuthorizedOnCertificat(cert.getId(), eid);
+            return;
+        }
+        // Le compte d'une entreprise sous-traitante est un compte « Entreprise » (recette, R19).
+        if (r == Role.ENTREPRISE && sousTraitanceService.estSousTraitantAutorise(cert.getId(), eid)) {
             return;
         }
         throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED, "Accès refusé: certificat hors périmètre");
@@ -416,6 +428,8 @@ public class UtilisationCreditOperations {
             entity.setCircuitTresor(null);
             entity = repository.save(entity);
         }
+        // Déposée : elle prend son rang dans le crédit (UT 3/52/2026). Un brouillon le recevra à sa soumission.
+        numerotation.numeroterUtilisation(entity);
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.CREATE, "UtilisationCredit", String.valueOf(entity.getId()), result);
         if (!brouillon) {
@@ -523,6 +537,7 @@ public class UtilisationCreditOperations {
         // Déposée maintenant : la date du brouillon n'est pas celle du dépôt (récépissé, reporting).
         entity.setDateDemande(java.time.Instant.now());
         entity = repository.save(entity);
+        numerotation.numeroterUtilisation(entity);
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
         notifyUtilisationStatutChange(entity, StatutUtilisation.DEMANDEE, user);
@@ -1656,6 +1671,17 @@ public class UtilisationCreditOperations {
         if (file == null || file.isEmpty()) {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Le justificatif du chèque certifié est obligatoire");
         }
+        // Le chèque couvre la part « À payer » du bulletin : un chèque inférieur passait sans
+        // contrôle, et le reste dû n'était réclamé par personne (recette, R07).
+        BigDecimal aPayer = d.getTotalAPayer();
+        if (request.getMontantCheque() == null || request.getMontantCheque().signum() <= 0) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Le montant du chèque est obligatoire");
+        }
+        if (aPayer != null && request.getMontantCheque().compareTo(aPayer) < 0) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Le chèque (" + request.getMontantCheque().toPlainString() + " MRU) est inférieur à la part à payer du bulletin ("
+                            + aPayer.toPlainString() + " MRU).");
+        }
 
         d.setBanqueNom(request.getBanqueNom());
         d.setNumeroCheque(request.getNumeroCheque());
@@ -2354,6 +2380,15 @@ public class UtilisationCreditOperations {
 
     @Transactional
     public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, AuthenticatedUser user) {
+        return updateStatut(id, statut, null, user);
+    }
+
+    /**
+     * @param motif obligatoire pour un rejet définitif ({@code REJETEE}) : conservé sur le dossier
+     *              et repris dans la notification ; ignoré pour les autres statuts
+     */
+    @Transactional
+    public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, String motif, AuthenticatedUser user) {
         UtilisationCredit entity = repository.findById(id).orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Utilisation de crédit non trouvée: " + id));
         if (entity.getStatut() == StatutUtilisation.BROUILLON && statut == StatutUtilisation.DEMANDEE) {
             return soumettreBrouillon(id, user);
@@ -2395,6 +2430,16 @@ public class UtilisationCreditOperations {
         }
         if (statut == StatutUtilisation.EN_VERIFICATION) {
             assertRequiredDocumentsPresent(entity);
+        }
+        // Un rejet définitif clôt le dossier sans retour : il se motive, comme celui d'une demande
+        // de correction. Sans motif, l'entreprise ne savait pas pourquoi (recette, R23).
+        if (statut == StatutUtilisation.REJETEE) {
+            if (motif == null || motif.isBlank()) {
+                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                        "Le motif du rejet définitif est obligatoire.");
+            }
+            entity.setMotifRejet(motif.trim());
+            entity.setDateRejet(Instant.now());
         }
 
         entity.setStatut(statut);
@@ -2662,12 +2707,16 @@ public class UtilisationCreditOperations {
                 .circuitTresor(u.circuitTresor())
                 .motifCorrectionDgd(u.getMotifCorrectionDgd())
                 .dateDemandeCorrectionDgd(u.getDateDemandeCorrectionDgd())
+                .motifRejet(u.getMotifRejet())
+                .dateRejet(u.getDateRejet())
                 // Portes par la classe mere : les deux branches ont un certificat d'utilisation.
                 .numeroCertificatUtilisation(u.getNumeroCertificatUtilisation())
                 .dateCertificatUtilisation(u.getDateCertificatUtilisation())
                 .repriseArchive(u.getOrigineArchiveLibelle() != null)
                 .id(u.getId())
                 .reference(u.getReference())
+                .referenceDepot(u.getReferenceDepot())
+                .rangCredit(u.getRangCredit())
                 .type(u.getType())
                 .dateDemande(u.getDateDemande())
                 .montant(u.getMontant())

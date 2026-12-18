@@ -14,6 +14,12 @@ import java.util.List;
 @Repository
 public interface UtilisationCreditRepository extends JpaRepository<UtilisationCredit, Long> {
 
+    /** Plus grand rang déjà donné dans un crédit ({@code UT n/…}). */
+    @Query("select max(u.rangCredit) from UtilisationCredit u where u.certificatCredit.id = :certificatId")
+    Integer maxRangCredit(@org.springframework.data.repository.query.Param("certificatId") Long certificatId);
+
+    boolean existsByReference(String reference);
+
     /** Résolution d'un certificat d'utilisation par son numéro ({@code CU-007/2026}). */
     java.util.Optional<UtilisationCredit> findByNumeroCertificatUtilisation(String numeroCertificatUtilisation);
 

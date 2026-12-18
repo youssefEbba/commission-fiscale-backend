@@ -19,14 +19,18 @@ public class GroupementController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('groupement.list')")
-    public List<GroupementDto> getAll(@RequestParam(required = false) Boolean actifs) {
-        return service.findAll(actifs);
+    public List<GroupementDto> getAll(@RequestParam(required = false) Boolean actifs,
+                                      @org.springframework.security.core.annotation.AuthenticationPrincipal
+                                      mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        return service.findAll(actifs, user);
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('groupement.list')")
-    public GroupementDto getById(@PathVariable Long id) {
-        return service.findById(id);
+    public GroupementDto getById(@PathVariable Long id,
+                                 @org.springframework.security.core.annotation.AuthenticationPrincipal
+                                 mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        return service.findById(id, user);
     }
 
     @PostMapping

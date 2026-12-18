@@ -132,9 +132,15 @@ public class DemandeCorrectionController {
         return service.updateStatut(id, statut, user, motifRejet, decisionFinale);
     }
 
-    /** Liste des documents attachés à une demande de correction (7 pièces P1, etc.) */
+    /**
+     * Liste des documents attachés à une demande de correction (7 pièces P1, etc.)
+     *
+     * <p>Ouverte à l'entreprise du dossier : refusée, l'écran se rabattait sur une liste sans type
+     * et affichait « __doc_41 » (recette, R03). Le service garde le périmètre (ses dossiers
+     * seulement) et la visibilité de chaque pièce selon le rôle.
+     */
     @GetMapping("/{id}/documents")
-    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.offer.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.president.queue.view', 'correction.president.signature.upload')")
+    @PreAuthorize("hasAnyAuthority('correction.dgd.queue.view', 'correction.offer.view', 'correction.visa.history.view', 'correction.view.audit', 'correction.president.queue.view', 'correction.president.signature.upload', 'correction.entreprise.queue.view')")
     public List<DocumentDto> getDocuments(@PathVariable Long id,
                                           @AuthenticationPrincipal AuthenticatedUser user) {
         return documentService.findByDemandeCorrectionId(id, user);

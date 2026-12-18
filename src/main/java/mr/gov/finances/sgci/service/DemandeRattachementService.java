@@ -146,6 +146,7 @@ public class DemandeRattachementService {
                     "Choisissez une entité existante, ou indiquez le nom de celle à créer");
         }
         assertDescriptifCoherentAvecLeType(request);
+        assertNifLibre(request.getTypeEntite(), request.getEntiteNif());
         demande.setEntiteNom(request.getEntiteNom().trim());
         demande.setEntiteSigle(request.getEntiteSigle());
         demande.setEntiteNif(request.getEntiteNif());
@@ -356,6 +357,18 @@ public class DemandeRattachementService {
         }
     }
 
+    /**
+     * Une entreprise à créer ne peut pas reprendre le NIF d'une entreprise déjà enregistrée : la
+     * demande était acceptée, puis son approbation échouait sur un conflit technique (recette, R35).
+     */
+    private void assertNifLibre(TypeEntiteRattachement type, String nif) {
+        if (type == TypeEntiteRattachement.ENTREPRISE && renseigne(nif) && entrepriseRepository.existsByNif(nif.trim())) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT,
+                    "Une entreprise portant ce NIF est déjà enregistrée : choisissez-la dans la liste des "
+                            + "entreprises existantes au lieu d'en créer une nouvelle.");
+        }
+    }
+
     private static boolean renseigne(String valeur) {
         return valeur != null && !valeur.isBlank();
     }
@@ -409,6 +422,8 @@ public class DemandeRattachementService {
 
     private void creerEntite(DemandeRattachement demande) {
         if (demande.getTypeEntite() == TypeEntiteRattachement.ENTREPRISE) {
+            // Les demandes déposées avant ce contrôle : un message clair plutôt que le conflit brut.
+            assertNifLibre(demande.getTypeEntite(), demande.getEntiteNif());
             demande.setEntreprise(entrepriseRepository.save(Entreprise.builder()
                     .raisonSociale(demande.getEntiteNom())
                     .nif(demande.getEntiteNif())
@@ -545,6 +560,8 @@ public class DemandeRattachementService {
                 .entiteNom(d.getEntiteNom())
                 .entiteSigle(d.getEntiteSigle())
                 .entiteNif(d.getEntiteNif())
+                .nifDejaEnregistre(d.porteUneEntiteNouvelle() && d.getTypeEntite() == TypeEntiteRattachement.ENTREPRISE
+                        && renseigne(d.getEntiteNif()) && entrepriseRepository.existsByNif(d.getEntiteNif().trim()))
                 .entiteAdresse(d.getEntiteAdresse())
                 .entiteActivite(d.getEntiteActivite())
                 .entiteMinistereTutelle(d.getEntiteMinistereTutelle())

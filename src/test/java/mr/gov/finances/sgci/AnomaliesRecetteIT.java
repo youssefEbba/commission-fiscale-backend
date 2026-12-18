@@ -145,7 +145,7 @@ class AnomaliesRecetteIT {
         assertThat(item.isDetecteAutomatiquement()).isFalse();
         assertThat(item.getReference()).isEqualTo(c.getReference());
         assertThatThrownBy(() -> clotureService.proposer(
-                new CreateClotureCreditRequest(c.getId(), MotifCloture.SOLDE_ZERO, TypeOperationCloture.CLOTURE), dgtcp))
+                new CreateClotureCreditRequest(c.getId(), MotifCloture.SOLDE_ZERO, TypeOperationCloture.CLOTURE, null), dgtcp))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(400));
     }

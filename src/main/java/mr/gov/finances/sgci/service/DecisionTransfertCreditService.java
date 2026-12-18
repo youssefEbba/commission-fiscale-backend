@@ -333,12 +333,18 @@ public class DecisionTransfertCreditService {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le message de réponse est obligatoire");
         }
         if (file != null && !file.isEmpty()) {
-            if (codeDocument == null || codeDocument.isBlank()) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le type de document est obligatoire lors de l'envoi d'un fichier");
-            }
             DecisionTransfertCredit decision = decisionRepository.findById(decisionId)
                     .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Décision transfert non trouvée: " + decisionId));
             rejetTempResponseService.assertTransfertDecisionOpenRejetTemp(decision);
+            // Même règle que pour une utilisation (recette, R13) : une seule pièce demandée suffit.
+            if ((codeDocument == null || codeDocument.isBlank())
+                    && decision.getDocumentsDemandes() != null && decision.getDocumentsDemandes().size() == 1) {
+                codeDocument = decision.getDocumentsDemandes().iterator().next();
+            }
+            if (codeDocument == null || codeDocument.isBlank()) {
+                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                        "Précisez laquelle des pièces demandées vous envoyez : " + decision.getDocumentsDemandes());
+            }
             if (decision.getDocumentsDemandes() == null || !decision.getDocumentsDemandes().contains(codeDocument)) {
                 throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                         "Le type de document doit être l'un des types demandés dans le rejet temporaire : "

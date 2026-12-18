@@ -92,6 +92,7 @@ public class ImportArchiveCreditService {
     private final ReferentielTaxeRepository referentielTaxeRepository;
     private final TransfertCreditRepository transfertCreditRepository;
     private final TvaDeductibleStockRepository tvaStockRepository;
+    private final mr.gov.finances.sgci.service.NumerotationDossiersService numerotation;
 
     // ------------------------------------------------------------------
     // Aperçu — aucune écriture
@@ -159,6 +160,15 @@ public class ImportArchiveCreditService {
                     + (existant.getReference() != null ? existant.getReference() : existant.getNumero())
                     + ") : import refusé.");
         });
+        // Les crédits ouverts dans l'application continuent la numérotation de l'archive (52/2026) :
+        // un relevé dont le N° Credit est déjà celui d'un de ces crédits ne peut pas être repris.
+        String base = numeroCertificat(releve).substring(PREFIXE_NUMERO.length());
+        certificatRepository.findByReference(base)
+                .filter(c -> c.getNumero() == null || !c.getNumero().startsWith(PREFIXE_NUMERO))
+                .ifPresent(c -> {
+                    throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le numéro " + base
+                            + " est déjà celui d'un crédit ouvert dans l'application : import refusé.");
+                });
     }
 
     /**
@@ -406,6 +416,10 @@ public class ImportArchiveCreditService {
                         + "déductible n'a pas été reconstitué depuis le relevé.");
             }
         }
+
+        // Numéro de l'archive sans préfixe (02/2026), demande « DC 02/2026 », utilisations « UT 13/02/2026 ».
+        numerotation.numeroterCredit(certificat);
+        numerotation.numeroterUtilisationsDuCredit(certificat);
 
         log.info("Import archive : certificat {} {} pour l'entreprise {} — {} utilisation(s) douanière(s), "
                         + "{} intérieure(s), {} ligne(s) de taxe, {} ligne(s) ignorée(s), par {}",

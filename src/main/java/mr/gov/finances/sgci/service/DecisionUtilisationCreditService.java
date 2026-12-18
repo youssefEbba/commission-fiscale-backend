@@ -212,11 +212,20 @@ public class DecisionUtilisationCreditService {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le message de réponse est obligatoire");
         }
         if (file != null && !file.isEmpty()) {
-            if (codeDocument == null || codeDocument.isBlank()) {
-                throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Le type de document est obligatoire lors de l'envoi d'un fichier");
-            }
             DecisionUtilisationCredit decision = decisionRepository.findById(decisionId)
                     .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Décision utilisation non trouvée: " + decisionId));
+            if (codeDocument == null || codeDocument.isBlank()) {
+                // La fenêtre « Répondre » n'offrait aucun choix de type (recette, R13) : une seule
+                // pièce demandée suffit à le déduire ; plusieurs, il faut dire laquelle.
+                java.util.Set<String> demandes = decision.getDocumentsDemandes() != null
+                        ? decision.getDocumentsDemandes() : java.util.Set.of();
+                if (demandes.size() != 1) {
+                    throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, demandes.isEmpty()
+                            ? "Ce rejet ne demande aucune pièce : répondez par un message, ou déposez la pièce depuis la liste des documents."
+                            : "Précisez laquelle des pièces demandées vous envoyez : " + String.join(", ", demandes));
+                }
+                codeDocument = demandes.iterator().next();
+            }
             Long utilId = decision.getUtilisationCredit().getId();
             documentUtilisationCreditService.upload(utilId, codeDocument, message, file, user);
             return rejetTempResponseRepository.findByDecisionUtilisationCredit_IdOrderByCreatedAtAsc(decisionId).stream()

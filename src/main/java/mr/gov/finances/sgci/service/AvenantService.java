@@ -92,6 +92,7 @@ public class AvenantService {
     private final NotificationService notificationService;
     private final AuditService auditService;
     private final DocumentAvenantRepository documentAvenantRepository;
+    private final mr.gov.finances.sgci.repository.DocumentRepository documentRepository;
     private final DocumentRequirementValidator requirementValidator;
 
     // ── lectures ────────────────────────────────────────────────────────────────────────────
@@ -203,6 +204,7 @@ public class AvenantService {
             }
         }
         exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
+        refuserSiTvaTransferee(request.getType(), certificat);
         Avenant a = repository.save(Avenant.builder()
                 .numero(referenceSequenceGenerator.next(PREFIX_AVENANT))
                 .type(request.getType())
@@ -219,6 +221,20 @@ public class AvenantService {
         auditService.log(AuditAction.CREATE, "Avenant", String.valueOf(a.getId()), dto);
         notifier(a, "Nouvel avenant " + a.getNumero() + " déposé : à examiner par la DGTCP");
         return dto;
+    }
+
+    /**
+     * Un avenant financier ne s'applique pas à un crédit dont la TVA à l'importation a été
+     * transférée. Le refus n'existait qu'à l'application, après tout le circuit (DGTCP, Président) :
+     * il est maintenant opposé dès le dépôt, et rappelé à chaque étape (recette, R27).
+     */
+    private static void refuserSiTvaTransferee(mr.gov.finances.sgci.domain.enums.TypeAvenant type, CertificatCredit c) {
+        if (type == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER && c != null
+                && c.getTransfertCredit() != null
+                && c.getTransfertCredit().getStatut() == StatutTransfert.TRANSFERE) {
+            throw ApiException.conflict(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Avenant financier impossible : la TVA à l'importation de ce crédit a été transférée.");
+        }
     }
 
     /** Un avenant financier précise les crédits proposés, positifs ou nuls. */
@@ -252,6 +268,7 @@ public class AvenantService {
     public AvenantDto modifier(Long id, ModifierAvenantRequest request, AuthenticatedUser user) {
         Avenant a = chargerPourSonDeposant(id, user, "modifier");
         exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
+        refuserSiTvaTransferee(request.getType(), a.getCertificatCredit());
         boolean financier = request.getType() == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER;
         a.setType(request.getType());
         a.setMotif(request.getMotif());
@@ -280,6 +297,7 @@ public class AvenantService {
         exigerActeur(user, Role.DGTCP, motif, "La prise en charge d'un avenant revient à la DGTCP");
         Avenant a = charger(id, user);
         exigerStatut(a, StatutAvenant.DEPOSE, "prendre en charge");
+        refuserSiTvaTransferee(a.getType(), a.getCertificatCredit());
         // Les pièces du dépôt se joignent tant que l'avenant est déposé : la prise en charge les clôt,
         // c'est donc là que celles que la GED rend obligatoires sont exigées. La décision de la
         // Commission n'existe pas encore : elle est réputée présente ici et exigée à la validation.
@@ -299,6 +317,7 @@ public class AvenantService {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
                     "Avenant déjà validé : sa demande de correction suit son circuit");
         }
+        refuserSiTvaTransferee(a.getType(), a.getCertificatCredit());
         exigerPiecesObligatoires(a, Set.of());
         a.setValideParId(user.getUserId());
         a.setDateValidation(Instant.now());
@@ -436,10 +455,32 @@ public class AvenantService {
         d.setModeleFiscal(ModeleFiscal.builder().demandeCorrection(d).build());
         d.setDqe(Dqe.builder().demandeCorrection(d).build());
         d = demandeRepository.save(d);
+        reprendrePiecesDeLAvenant(a, d);
         dossierGedService.ensureCreatedForDemandeCorrection(d.getId());
         auditService.log(AuditAction.CREATE, "DemandeCorrection", String.valueOf(d.getId()),
                 Map.of("avenantId", a.getId(), "reference", d.getReference()));
         return d;
+    }
+
+    /**
+     * Les pièces de l'avenant (avenant au contrat, note de service…) accompagnent sa demande de
+     * correction : sans elles, les membres qui visent ne voyaient que le reçu de dépôt (recette,
+     * R26). Le fichier n'est pas dupliqué, seule la fiche de la pièce l'est.
+     */
+    private void reprendrePiecesDeLAvenant(Avenant a, DemandeCorrection d) {
+        for (mr.gov.finances.sgci.domain.entity.DocumentAvenant piece : documentAvenantRepository.findByAvenantIdAndActifTrue(a.getId())) {
+            if (DocumentDepotPolicy.estRecuDeDepot(piece.getCodeDocument())) {
+                continue;   // la demande aura son propre reçu
+            }
+            documentRepository.save(mr.gov.finances.sgci.domain.entity.Document.builder()
+                    .codeDocument(piece.getCodeDocument())
+                    .nomFichier(piece.getNomFichier())
+                    .chemin(piece.getChemin())
+                    .dateUpload(piece.getDateUpload() != null ? piece.getDateUpload() : Instant.now())
+                    .taille(piece.getTaille())
+                    .demandeCorrection(d)
+                    .build());
+        }
     }
 
     // ── outils ──────────────────────────────────────────────────────────────────────────────

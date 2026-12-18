@@ -45,6 +45,8 @@ public class DemandeRattachementDto {
     private String entiteNom;
     private String entiteSigle;
     private String entiteNif;
+    /** Entité à créer dont le NIF appartient déjà à une entreprise enregistrée : l'approbation échouera. */
+    private boolean nifDejaEnregistre;
     private String entiteAdresse;
     private String entiteActivite;
     private String entiteMinistereTutelle;

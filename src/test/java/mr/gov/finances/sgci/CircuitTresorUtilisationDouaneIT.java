@@ -171,6 +171,11 @@ class CircuitTresorUtilisationDouaneIT {
 
         assertThatThrownBy(() -> service.saisirQuittances(u.getId(), QUITTANCE, null, dgtcp))
                 .as("le chèque d'abord").isInstanceOf(ApiException.class).hasMessageContaining("chèque");
+        assertThatThrownBy(() -> service.saisirCheque(u.getId(), SaisirChequeRequest.builder().banqueNom("BMCI")
+                .numeroCheque("CHQ-" + System.nanoTime()).montantCheque(BigDecimal.valueOf(60)).build(),
+                pdf(), compte("entreprise")))
+                .as("chèque inférieur à la part à payer (recette, R07)")
+                .isInstanceOf(ApiException.class).hasMessageContaining("inférieur");
         service.saisirCheque(u.getId(), SaisirChequeRequest.builder().banqueNom("BMCI")
                 .numeroCheque("CHQ-" + System.nanoTime()).montantCheque(BigDecimal.valueOf(100)).build(),
                 pdf(), compte("entreprise"));

@@ -46,4 +46,8 @@ public class UtilisationCertificatService {
         return operations.updateStatut(id, statut, user);
     }
 
+    public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, String motif, AuthenticatedUser user) {
+        return operations.updateStatut(id, statut, motif, user);
+    }
+
 }

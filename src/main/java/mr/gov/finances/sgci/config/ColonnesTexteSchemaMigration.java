@@ -86,7 +86,9 @@ public class ColonnesTexteSchemaMigration implements ApplicationRunner {
             new ColonneTexte("lot_import_archive_credit", "statut", 24, true),
             // Historique des connexions (décembre 2026) : LOGIN, LOGIN_ECHEC, LOGOUT. La colonne était
             // un ENUM des cinq premières valeurs, qui aurait refusé les nouvelles (« Data truncated »).
-            new ColonneTexte("audit_log", "action", 32, true));
+            new ColonneTexte("audit_log", "action", 32, true),
+            // Motifs propres à l'annulation (recette du 18/12/2026, R40).
+            new ColonneTexte("cloture_credit", "motif", 32, false));
 
     public void migrateIfNeeded() {
         REGISTRE.forEach(this::widenStringColumnIfNeeded);

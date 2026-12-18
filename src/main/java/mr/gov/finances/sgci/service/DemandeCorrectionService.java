@@ -1007,6 +1007,7 @@ public class DemandeCorrectionService {
                 .id(d.getId())
                 .numero(d.getNumero())
                 .reference(d.getReference())
+                .referenceDepot(d.getReferenceDepot())
                 .dateDepot(d.getDateDepot())
                 .intituleMarche(d.getIntituleMarche())
                 .referenceAppelOffre(d.getReferenceAppelOffre())

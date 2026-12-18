@@ -39,6 +39,22 @@ public class EntrepriseService {
         return repository.findAll().stream().map(this::toDto).collect(Collectors.toList());
     }
 
+    /**
+     * L'annuaire des entreprises, NIF compris, est réservé aux agents. Une entreprise n'y voit que
+     * la sienne, même si son rôle a reçu le droit de consulter la liste (recette, R29).
+     */
+    @Transactional(readOnly = true)
+    public List<EntrepriseDto> findAll(AuthenticatedUser user) {
+        if (user == null || (user.getRole() != mr.gov.finances.sgci.domain.enums.Role.ENTREPRISE
+                && user.getRole() != mr.gov.finances.sgci.domain.enums.Role.SOUS_TRAITANT)) {
+            return findAll();
+        }
+        Long entrepriseId = effectiveIdentityService.resolveEntrepriseId(
+                user, utilisateurRepository.findById(user.getUserId()).orElse(null));
+        return entrepriseId == null ? List.of()
+                : repository.findById(entrepriseId).map(this::toDto).map(List::of).orElse(List.of());
+    }
+
     @Transactional(readOnly = true)
     public EntrepriseDto findById(Long id, AuthenticatedUser user) {
         assertCanViewEntreprise(id, user);

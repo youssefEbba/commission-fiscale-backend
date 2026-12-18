@@ -489,6 +489,12 @@ public class SousTraitanceService {
                 .build();
     }
 
+    public boolean estSousTraitantAutorise(Long certificatCreditId, Long entrepriseId) {
+        return certificatCreditId != null && entrepriseId != null
+                && repository.findByCertificatCreditIdAndSousTraitantEntrepriseIdAndStatut(
+                        certificatCreditId, entrepriseId, StatutSousTraitance.AUTORISEE).isPresent();
+    }
+
     public void assertSousTraitantEntrepriseAuthorizedOnCertificat(Long certificatCreditId, Long sousTraitantEntrepriseId) {
         if (certificatCreditId == null || sousTraitantEntrepriseId == null) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Accès refusé: paramètres manquants");

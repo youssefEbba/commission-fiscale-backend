@@ -20,6 +20,8 @@ import java.util.Optional;
  */
 public interface DemandeCorrectionRepository extends JpaRepository<DemandeCorrection, Long> {
 
+    boolean existsByReference(String reference);
+
     Optional<DemandeCorrection> findByNumero(String numero);
     boolean existsByNumero(String numero);
 

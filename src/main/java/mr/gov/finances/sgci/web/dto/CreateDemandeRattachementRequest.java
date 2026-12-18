@@ -25,7 +25,9 @@ public class CreateDemandeRattachementRequest {
     @NotBlank(message = "Le nom d'utilisateur est obligatoire")
     private String username;
 
+    /** Même règle que « Mon profil » et l'administration : 8 caractères au moins (recette, R36). */
     @NotBlank(message = "Le mot de passe est obligatoire")
+    @jakarta.validation.constraints.Size(min = 8, message = "Le mot de passe doit contenir au moins 8 caractères")
     private String password;
 
     @NotBlank(message = "Le nom complet est obligatoire")

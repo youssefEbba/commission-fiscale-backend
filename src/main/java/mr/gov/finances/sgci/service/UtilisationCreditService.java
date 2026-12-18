@@ -155,6 +155,10 @@ public class UtilisationCreditService {
         return certificat.updateStatut(id, statut, user);
     }
 
+    public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, String motif, AuthenticatedUser user) {
+        return certificat.updateStatut(id, statut, motif, user);
+    }
+
     public List<QuittanceTresorDto> getQuittances(Long utilisationId, AuthenticatedUser user) {
         return tresor.getQuittances(utilisationId, user);
     }

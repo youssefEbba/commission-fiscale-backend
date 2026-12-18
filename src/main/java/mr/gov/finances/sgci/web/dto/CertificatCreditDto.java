@@ -19,6 +19,8 @@ public class CertificatCreditDto {
     private String numero;
     /** Référence lisible standardisée (ex. CR-01/2025). */
     private String reference;
+    /** Référence du dépôt, remplacée par le numéro du crédit (ex. {@code CR-0003-12-2026} devenue {@code 52/2026}). */
+    private String referenceDepot;
     private Instant dateEmission;
     private Instant dateValidite;
     /** Date de mise en place effective (passage OUVERT). */

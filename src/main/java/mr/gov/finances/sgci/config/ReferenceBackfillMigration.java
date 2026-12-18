@@ -100,15 +100,18 @@ public class ReferenceBackfillMigration {
     }
 
     /**
-     * Un crédit repris de l'archive porte la référence « ARCHIVE- » + N° Credit du fichier (son numéro).
-     * Les crédits repris avant cette règle avaient reçu une référence de crédit nouveau : elle est remplacée.
+     * Un crédit repris de l'archive porte le N° Credit du fichier. Les crédits repris avant cette règle
+     * avaient reçu une référence de crédit nouveau (CR-…) ou n'en avaient pas : elle est remplacée par le
+     * numéro « ARCHIVE-… », que NumerotationDossiersMigration ramène ensuite au N° Credit seul (02/2026).
+     * Une référence déjà ramenée au N° Credit n'est plus touchée.
      */
     private void referencesDesCreditsRepris() {
         int count = 0;
         for (CertificatCredit c : certificatCreditRepository.findAll()) {
             String numero = c.getNumero();
+            String reference = c.getReference();
             if (numero != null && numero.startsWith(ImportArchiveCreditService.PREFIXE_NUMERO)
-                    && !numero.equals(c.getReference())) {
+                    && (isBlank(reference) || reference.startsWith(ReferenceSequenceGenerator.PREFIX_CERTIFICAT + "-"))) {
                 c.setReference(numero);
                 certificatCreditRepository.save(c);
                 count++;

@@ -222,6 +222,17 @@ public class CertificatCreditController {
         return service.ouvrirEtTransmettre(id, file, user);
     }
 
+    /**
+     * Circuit « Trésor » : attribue au crédit son numéro ({@code 52/2026}) juste avant la génération du
+     * certificat à signer, qui l'imprime. Idempotent.
+     */
+    @PostMapping("/{id}/numero")
+    @PreAuthorize("hasAnyAuthority('mise_en_place.dgtcp.open_credit', 'certificat.visa.admin_override')")
+    public CertificatCreditDto attribuerNumero(@PathVariable Long id,
+                                               @AuthenticationPrincipal AuthenticatedUser user) {
+        return service.attribuerNumero(id, user);
+    }
+
     @GetMapping("/{id}/documents")
     @PreAuthorize("hasAnyAuthority('mise_en_place.dgi.queue.view', 'mise_en_place.dgtcp.queue.view', 'mise_en_place.dgb.queue.view', 'mise_en_place.dgd.queue.view', 'mise_en_place.president.queue.view', 'mise_en_place.view', 'mise_en_place.entreprise.queue.view', 'archivage.view')")
     public List<DocumentCertificatCreditDto> getDocuments(@PathVariable Long id,

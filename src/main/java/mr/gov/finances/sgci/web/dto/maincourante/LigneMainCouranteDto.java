@@ -31,6 +31,9 @@ public class LigneMainCouranteDto {
     /** La référence lisible, celle que l'agent reconnaît. */
     private String reference;
 
+    /** Référence du dépôt, quand le numéro du crédit l'a remplacée ({@code DC-0041-12-2026} devenue {@code DC 55/2026}). */
+    private String referenceDepot;
+
     private String statut;
 
     private String entrepriseRaisonSociale;
@@ -38,8 +41,11 @@ public class LigneMainCouranteDto {
     /** Le crédit d'impôt du dossier, quand il en a un (utilisation, transfert, avenant, clôture…). */
     private Long certificatId;
 
-    /** Le n° du crédit d'impôt (sa référence, {@code CR-…} ou {@code ARCHIVE-…}). */
+    /** Le n° du crédit d'impôt ({@code 55/2026}, ou sa référence de dépôt {@code CR-…} avant l'ouverture). */
     private String certificatReference;
+
+    /** Référence de dépôt du crédit, remplacée par son numéro à l'ouverture. */
+    private String certificatReferenceDepot;
 
     /** Le n° du marché du dossier, quand il en a un. */
     private String marcheNumero;

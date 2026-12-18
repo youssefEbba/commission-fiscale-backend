@@ -107,9 +107,10 @@ public class UtilisationCreditController {
     public UtilisationCreditDto updateStatut(
             @PathVariable Long id,
             @RequestParam StatutUtilisation statut,
+            @RequestParam(required = false) String motif,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return service.updateStatut(id, statut, user);
+        return service.updateStatut(id, statut, motif, user);
     }
 
     @PostMapping("/{id}/apurement-tva")

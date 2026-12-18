@@ -54,7 +54,8 @@ class ColonnesTexteSchemaMigrationTest {
             Map.entry("question_enquete.categorie", new FieldRef(mr.gov.finances.sgci.domain.entity.QuestionEnquete.class, "categorie")),
             Map.entry("reponse_enquete.profil", new FieldRef(mr.gov.finances.sgci.domain.entity.ReponseEnquete.class, "profil")),
             Map.entry("lot_import_archive_credit.statut", new FieldRef(mr.gov.finances.sgci.domain.entity.LotImportArchiveCredit.class, "statut")),
-            Map.entry("audit_log.action", new FieldRef(mr.gov.finances.sgci.domain.entity.AuditLog.class, "action")));
+            Map.entry("audit_log.action", new FieldRef(mr.gov.finances.sgci.domain.entity.AuditLog.class, "action")),
+            Map.entry("cloture_credit.motif", new FieldRef(mr.gov.finances.sgci.domain.entity.ClotureCredit.class, "motif")));
 
     private record FieldRef(Class<?> entite, String champ) {
     }

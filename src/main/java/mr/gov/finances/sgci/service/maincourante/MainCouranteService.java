@@ -241,7 +241,9 @@ public class MainCouranteService {
         completerCreditEtMarche(lignes);
         String q = recherche != null ? recherche.trim().toLowerCase(Locale.ROOT) : "";
         if (!q.isEmpty()) {
+            // Référence de dépôt comprise : c'est celle que portent le reçu et les pièces d'avant l'ouverture.
             lignes.removeIf(l -> !contient(l.getReference(), q) && !contient(l.getCertificatReference(), q)
+                    && !contient(l.getReferenceDepot(), q) && !contient(l.getCertificatReferenceDepot(), q)
                     && !contient(l.getMarcheNumero(), q) && !contient(l.getEntrepriseRaisonSociale(), q));
         }
 
@@ -748,24 +750,24 @@ public class MainCouranteService {
      * type présent, quel que soit le nombre de lignes.
      */
     private static final Map<String, String> CREDIT_ET_MARCHE = Map.of(
-            "UtilisationCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "UtilisationCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, x.referenceDepot, c.referenceDepot"
                     + " from UtilisationCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "CertificatCredit", "select x.id, x.id, coalesce(x.reference, x.numero), mar.numeroMarche"
+            "CertificatCredit", "select x.id, x.id, coalesce(x.reference, x.numero), mar.numeroMarche, x.referenceDepot, x.referenceDepot"
                     + " from CertificatCredit x left join x.demandeCorrection dc left join dc.marche mar where x.id in (:ids)",
-            "TransfertCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "TransfertCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from TransfertCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "Avenant", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "Avenant", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from Avenant x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "SousTraitance", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "SousTraitance", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from SousTraitance x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "ClotureCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "ClotureCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from ClotureCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "DemandeCorrection", "select x.id, x.id, x.id, mar.numeroMarche"
+            "DemandeCorrection", "select x.id, x.id, x.id, mar.numeroMarche, x.referenceDepot, cast(null as string)"
                     + " from DemandeCorrection x left join x.marche mar where x.id in (:ids)");
 
     private void completerCreditEtMarche(List<LigneMainCouranteDto> lignes) {
@@ -794,8 +796,10 @@ public class MainCouranteService {
                 if (avecCredit) {
                     l.setCertificatId(nombre(r[1]));
                     l.setCertificatReference(texte(r[2]));
+                    l.setCertificatReferenceDepot(texte(r[5]));
                 }
                 l.setMarcheNumero(texte(r[3]));
+                l.setReferenceDepot(texte(r[4]));
             }
         });
     }
