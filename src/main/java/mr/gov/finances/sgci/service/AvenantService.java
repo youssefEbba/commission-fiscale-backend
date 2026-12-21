@@ -258,7 +258,8 @@ public class AvenantService {
         }
         if (a.getStatut() != StatutAvenant.DEPOSE) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "L'avenant est " + a.getStatut() + " : il ne se " + geste + " plus une fois pris en charge par la DGTCP");
+                    "Cet avenant est " + libelle(a.getStatut()) + " : il ne peut plus être " + participe(geste)
+                            + ". Seul un avenant déposé, pas encore pris en charge par la DGTCP, peut l'être.");
         }
         return a;
     }
@@ -346,7 +347,7 @@ public class AvenantService {
         if (!rejetable) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, a.getDemandeCorrection() != null
                     ? "Rejet impossible : la demande de correction de l'avenant décide désormais de son sort"
-                    : "Rejet impossible dans le statut " + a.getStatut());
+                    : "Rejet impossible : cet avenant est déjà " + libelle(a.getStatut()) + ".");
         }
         if (role == Role.PRESIDENT && a.getStatut() != StatutAvenant.EN_COURS_TRAITEMENT) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le Président se prononce après l'examen de la DGTCP");
@@ -504,9 +505,32 @@ public class AvenantService {
     private static void exigerStatut(Avenant a, StatutAvenant attendu, String geste) {
         if (a.getStatut() != attendu) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "Impossible de " + geste + " l'avenant : il est " + a.getStatut()
-                            + " (attendu : " + attendu + ")");
+                    "Impossible " + (commenceParUneVoyelle(geste) ? "d'" : "de ") + geste + " l'avenant : il est "
+                            + libelle(a.getStatut()) + ", alors qu'il doit être " + libelle(attendu) + ".");
         }
+    }
+
+    /** Le statut tel que l'utilisateur le lit, dans les messages d'erreur. */
+    static String libelle(StatutAvenant statut) {
+        if (statut == null) {
+            return "sans statut";
+        }
+        return switch (statut) {
+            case DEPOSE -> "déposé";
+            case EN_COURS_TRAITEMENT -> "en cours de traitement";
+            case ADOPTE -> "adopté";
+            case APPLIQUE -> "appliqué";
+            case REJETE -> "rejeté";
+            case ANNULE -> "retiré";
+        };
+    }
+
+    private static String participe(String geste) {
+        return geste.endsWith("er") ? geste.substring(0, geste.length() - 2) + "é" : geste;
+    }
+
+    private static boolean commenceParUneVoyelle(String mot) {
+        return !mot.isEmpty() && "aeéèêiouy".indexOf(Character.toLowerCase(mot.charAt(0))) >= 0;
     }
 
     private AvenantDto enregistrer(Avenant a, String motifSubstitution, String message) {

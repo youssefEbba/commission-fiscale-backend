@@ -191,7 +191,7 @@ class EcransIncompletsIT {
         assertThatThrownBy(() -> avenantService.modifier(a.getId(),
                 ModifierAvenantRequest.builder().type(TypeAvenant.JURIDIQUE).build(), compte("entreprise")))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("ANNULE");
+                .hasMessageContaining("Cet avenant est retiré : il ne peut plus être modifié");
     }
 
     @Test

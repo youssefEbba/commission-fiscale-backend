@@ -133,6 +133,22 @@ class AvenantCycleIT {
 
     @Test
     @Transactional
+    void lesMessagesDEtapeSontLisibles() {
+        preparerCertificat();
+        AvenantDto a = service.deposer(depot(TypeAvenant.JURIDIQUE), entreprise);
+        service.prendreEnCharge(a.getId(), null, dgtcp);
+
+        assertThatThrownBy(() -> service.retirer(a.getId(), null, entreprise))
+                .hasMessage("Cet avenant est en cours de traitement : il ne peut plus être retiré. "
+                        + "Seul un avenant déposé, pas encore pris en charge par la DGTCP, peut l'être.");
+        assertThatThrownBy(() -> service.appliquer(a.getId(), null, dgtcp))
+                .hasMessage("Impossible d'appliquer l'avenant : il est en cours de traitement, alors qu'il doit être adopté.");
+        assertThatThrownBy(() -> service.prendreEnCharge(a.getId(), null, dgtcp))
+                .hasMessage("Impossible de prendre en charge l'avenant : il est en cours de traitement, alors qu'il doit être déposé.");
+    }
+
+    @Test
+    @Transactional
     void laDgtcpPrendEnChargeEtLePresidentAdopteUnAvenantNonFinancier() {
         preparerCertificat();
         AvenantDto a = service.deposer(depot(TypeAvenant.JURIDIQUE), entreprise);
