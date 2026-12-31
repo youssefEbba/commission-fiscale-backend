@@ -49,7 +49,7 @@ public class RattachementPublicController {
     @ResponseStatus(HttpStatus.CREATED)
     public DemandeRattachementDto deposer(@Valid @ModelAttribute CreateDemandeRattachementRequest request,
                                           MultipartHttpServletRequest requete) {
-        assertDebitAutorise(requete);
+        rateLimiter.exiger(requete, "inscription", 10);
         // Chaque fichier est nommé par son code document : la clé de la map porte le code, ce qui
         // évite d'aligner un tableau de fichiers sur un tableau de codes.
         return service.deposer(request, requete.getFileMap());
@@ -58,7 +58,7 @@ public class RattachementPublicController {
     /** Les justificatifs attendus, pour que le formulaire les affiche sans authentification. */
     @GetMapping("/pieces")
     public List<DocumentRequirementDto> pieces(jakarta.servlet.http.HttpServletRequest requete) {
-        assertDebitAutorise(requete);
+        rateLimiter.exiger(requete, "inscription-lecture", 90);
         return service.piecesAttendues();
     }
 
@@ -66,15 +66,8 @@ public class RattachementPublicController {
     public List<EntitePubliqueDto> entites(@RequestParam TypeEntiteRattachement type,
                                            @RequestParam(required = false) String q,
                                            jakarta.servlet.http.HttpServletRequest requete) {
-        assertDebitAutorise(requete);
+        rateLimiter.exiger(requete, "inscription-lecture", 90);
         return service.rechercherEntites(type, q);
-    }
-
-    private void assertDebitAutorise(jakarta.servlet.http.HttpServletRequest requete) {
-        if (!rateLimiter.autorise(VerificationPubliqueRateLimiter.adresseAppelante(requete))) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS.value(), ApiErrorCode.TROP_DE_REQUETES,
-                    "Trop de requêtes depuis cette adresse. Réessayez dans une minute.");
-        }
     }
 
     /**
@@ -85,7 +78,9 @@ public class RattachementPublicController {
      * confirmer l'existence d'une référence à qui la cherche.
      */
     @GetMapping("/suivi")
-    public SuiviRattachementDto suivi(@RequestParam String reference, @RequestParam String email) {
+    public SuiviRattachementDto suivi(@RequestParam String reference, @RequestParam String email,
+                                       jakarta.servlet.http.HttpServletRequest requete) {
+        rateLimiter.exiger(requete, "suivi", 20);
         return service.suivre(reference, email);
     }
 }

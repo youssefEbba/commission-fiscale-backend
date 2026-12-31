@@ -241,7 +241,9 @@ public class MainCouranteService {
         completerCreditEtMarche(lignes);
         String q = recherche != null ? recherche.trim().toLowerCase(Locale.ROOT) : "";
         if (!q.isEmpty()) {
+            // Référence de dépôt comprise : c'est celle que portent le reçu et les pièces d'avant l'ouverture.
             lignes.removeIf(l -> !contient(l.getReference(), q) && !contient(l.getCertificatReference(), q)
+                    && !contient(l.getReferenceDepot(), q) && !contient(l.getCertificatReferenceDepot(), q)
                     && !contient(l.getMarcheNumero(), q) && !contient(l.getEntrepriseRaisonSociale(), q));
         }
 
@@ -280,9 +282,9 @@ public class MainCouranteService {
      * <p>Le visa se lit sur {@code DecisionCorrection}, que le circuit écrit, et aussi sur les
      * drapeaux {@code validationXxx}, que la validation parallèle tient à jour. Ne lire que les
      * drapeaux laissait « à viser » une demande visée par le circuit (anomalie A17). Le séquencement de
-     * {@code VisaRequirementResolver.firstVisaRoleForCorrection} est repris : quand la DGD (crédit
-     * extérieur) ou la DGI (crédit intérieur seul) doit viser en premier, les autres directions
-     * n'ont pas encore la main.
+     * {@code VisaRequirementResolver.firstVisaRoleForCorrection} est repris : la DGD vise en premier,
+     * les autres directions n'ont pas encore la main — sauf sur une demande que la DGI a déjà corrigée
+     * sous la règle antérieure (crédit seulement intérieur).
      */
     private List<LigneMainCouranteDto> demandesAViser(ReportingScope scope, Role role, Instant maintenant) {
         StringBuilder hql = new StringBuilder()
@@ -300,17 +302,11 @@ public class MainCouranteService {
         params.put("role", role);
         params.put("visa", DecisionCorrectionType.VISA);
         if (role != Role.DGD) {
-            hql.append("   and (coalesce(d.creditExterieur, 0) <= 0")
-                    .append("        or exists (select 1 from DecisionCorrection dgd")
-                    .append("                    where dgd.demandeCorrection = d and dgd.role = :dgd")
-                    .append("                      and dgd.decision = :visa))");
+            hql.append("   and exists (select 1 from DecisionCorrection premier")
+                    .append("                where premier.demandeCorrection = d and premier.decision = :visa")
+                    .append("                  and (premier.role = :dgd")
+                    .append("                       or (premier.role = :dgi and premier.creditInterieurRetenu is not null)))");
             params.put("dgd", Role.DGD);
-        }
-        if (role != Role.DGI) {
-            hql.append("   and (coalesce(d.creditExterieur, 0) > 0 or coalesce(d.creditInterieur, 0) <= 0")
-                    .append("        or exists (select 1 from DecisionCorrection dgi")
-                    .append("                    where dgi.demandeCorrection = d and dgi.role = :dgi")
-                    .append("                      and dgi.decision = :visa))");
             params.put("dgi", Role.DGI);
         }
         return lignes(hql.toString(), scope, params, maintenant,
@@ -748,24 +744,24 @@ public class MainCouranteService {
      * type présent, quel que soit le nombre de lignes.
      */
     private static final Map<String, String> CREDIT_ET_MARCHE = Map.of(
-            "UtilisationCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "UtilisationCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, x.referenceDepot, c.referenceDepot"
                     + " from UtilisationCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "CertificatCredit", "select x.id, x.id, coalesce(x.reference, x.numero), mar.numeroMarche"
+            "CertificatCredit", "select x.id, x.id, coalesce(x.reference, x.numero), mar.numeroMarche, x.referenceDepot, x.referenceDepot"
                     + " from CertificatCredit x left join x.demandeCorrection dc left join dc.marche mar where x.id in (:ids)",
-            "TransfertCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "TransfertCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from TransfertCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "Avenant", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "Avenant", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from Avenant x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "SousTraitance", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "SousTraitance", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from SousTraitance x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "ClotureCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche"
+            "ClotureCredit", "select x.id, c.id, coalesce(c.reference, c.numero), mar.numeroMarche, cast(null as string), c.referenceDepot"
                     + " from ClotureCredit x join x.certificatCredit c left join c.demandeCorrection dc"
                     + " left join dc.marche mar where x.id in (:ids)",
-            "DemandeCorrection", "select x.id, x.id, x.id, mar.numeroMarche"
+            "DemandeCorrection", "select x.id, x.id, x.id, mar.numeroMarche, x.referenceDepot, cast(null as string)"
                     + " from DemandeCorrection x left join x.marche mar where x.id in (:ids)");
 
     private void completerCreditEtMarche(List<LigneMainCouranteDto> lignes) {
@@ -794,8 +790,10 @@ public class MainCouranteService {
                 if (avecCredit) {
                     l.setCertificatId(nombre(r[1]));
                     l.setCertificatReference(texte(r[2]));
+                    l.setCertificatReferenceDepot(texte(r[5]));
                 }
                 l.setMarcheNumero(texte(r[3]));
+                l.setReferenceDepot(texte(r[4]));
             }
         });
     }

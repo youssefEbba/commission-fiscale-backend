@@ -23,19 +23,25 @@ import mr.gov.finances.sgci.domain.enums.TypeEntiteRattachement;
 public class CreateDemandeRattachementRequest {
 
     @NotBlank(message = "Le nom d'utilisateur est obligatoire")
+    @jakarta.validation.constraints.Size(max = 50, message = "Texte trop long (50 caractères au plus)")
     private String username;
 
+    /** Même règle que « Mon profil » et l'administration : 8 caractères au moins (recette, R36). */
     @NotBlank(message = "Le mot de passe est obligatoire")
+    @jakarta.validation.constraints.Size(min = 8, max = 72, message = "Le mot de passe doit contenir de 8 à 72 caractères")
     private String password;
 
     @NotBlank(message = "Le nom complet est obligatoire")
+    @jakarta.validation.constraints.Size(max = 150, message = "Texte trop long (150 caractères au plus)")
     private String nomComplet;
 
     /** Obligatoire : c'est par là que la décision du Président est communiquée. */
     @NotBlank(message = "L'adresse e-mail est obligatoire")
     @Email(message = "Adresse e-mail invalide")
+    @jakarta.validation.constraints.Size(max = 150, message = "Texte trop long (150 caractères au plus)")
     private String email;
 
+    @jakarta.validation.constraints.Size(max = 50, message = "Texte trop long (50 caractères au plus)")
     private String telephone;
 
     @NotNull(message = "La qualité demandée est obligatoire")
@@ -51,10 +57,16 @@ public class CreateDemandeRattachementRequest {
 
     // ── descriptif d'une entité absente du référentiel ─────────────────────────────────────────
 
+    @jakarta.validation.constraints.Size(max = 250, message = "Texte trop long (250 caractères au plus)")
     private String entiteNom;
+    @jakarta.validation.constraints.Size(max = 50, message = "Texte trop long (50 caractères au plus)")
     private String entiteSigle;
+    @jakarta.validation.constraints.Size(max = 32, message = "Texte trop long (32 caractères au plus)")
     private String entiteNif;
+    @jakarta.validation.constraints.Size(max = 250, message = "Texte trop long (250 caractères au plus)")
     private String entiteAdresse;
+    @jakarta.validation.constraints.Size(max = 250, message = "Texte trop long (250 caractères au plus)")
     private String entiteActivite;
+    @jakarta.validation.constraints.Size(max = 250, message = "Texte trop long (250 caractères au plus)")
     private String entiteMinistereTutelle;
 }

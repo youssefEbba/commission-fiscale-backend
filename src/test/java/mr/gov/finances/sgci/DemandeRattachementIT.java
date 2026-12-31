@@ -252,6 +252,53 @@ class DemandeRattachementIT {
                         .isEqualTo(ApiErrorCode.STATUT_INCOMPATIBLE));
     }
 
+    // ── les contrôles du dépôt public (27/12/2026) ─────────────────────────────────────────────
+
+    @Test
+    @Transactional
+    void uneEntrepriseNouvelleDonneSonNif() {
+        CreateDemandeRattachementRequest sansNif = surEntiteExistante(null);
+        sansNif.setEntiteNif(" ");
+        assertThatThrownBy(() -> service.deposer(sansNif, mandat()))
+                .isInstanceOf(ApiException.class).hasMessageContaining("NIF de l'entreprise est obligatoire");
+    }
+
+    @Test
+    @Transactional
+    void leNifDUneEntrepriseConnueEstReconnuMalgreLesZerosDeTete() {
+        String nif = String.valueOf(System.nanoTime());
+        entrepriseRepository.save(Entreprise.builder().raisonSociale("Connue " + nif).nif(nif).build());
+        CreateDemandeRattachementRequest doublon = surEntiteExistante(null);
+        doublon.setEntiteNif("00" + nif);
+        assertThatThrownBy(() -> service.deposer(doublon, mandat()))
+                .isInstanceOf(ApiException.class).hasMessageContaining("déjà enregistrée");
+    }
+
+    @Test
+    @Transactional
+    void uneAutoriteConnueNeSeRecreePas() {
+        String nom = "Ministère de l'Équipement " + System.nanoTime();
+        autoriteRepository.save(mr.gov.finances.sgci.domain.entity.AutoriteContractante.builder()
+                .nom(nom).code("EQ" + System.nanoTime()).build());
+        CreateDemandeRattachementRequest doublon = surAutoriteNouvelle(null);
+        doublon.setEntiteNom(nom.toUpperCase().replace("É", "E").replace("È", "E") + " ");
+        assertThatThrownBy(() -> service.deposer(doublon, mandat()))
+                .isInstanceOf(ApiException.class).hasMessageContaining("porte déjà ce nom");
+    }
+
+    @Test
+    @Transactional
+    void unFichierDeguiseEstRefuse() {
+        Map<String, MultipartFile> page = Map.of("MANDAT_REPRESENTATION", new MockMultipartFile("MANDAT_REPRESENTATION",
+                "mandat.pdf", "application/pdf", "<html><script>alert(1)</script></html>".getBytes()));
+        assertThatThrownBy(() -> service.deposer(surEntiteExistante(uneEntreprise().getId()), page))
+                .isInstanceOf(ApiException.class).hasMessageContaining("n'est pas un document lisible");
+        Map<String, MultipartFile> lourd = Map.of("MANDAT_REPRESENTATION", new MockMultipartFile("MANDAT_REPRESENTATION",
+                "mandat.pdf", "application/pdf", java.util.Arrays.copyOf("%PDF-1.4".getBytes(), 10 * 1024 * 1024 + 1)));
+        assertThatThrownBy(() -> service.deposer(surEntiteExistante(uneEntreprise().getId()), lourd))
+                .isInstanceOf(ApiException.class).hasMessageContaining("10 Mo");
+    }
+
     // ── la recherche publique ne livre que le nécessaire ───────────────────────────────────────
 
     @Test
@@ -288,6 +335,7 @@ class DemandeRattachementIT {
                 .typeEntite(TypeEntiteRattachement.ENTREPRISE)
                 .entiteId(entrepriseId)
                 .entiteNom(entrepriseId == null ? "Société nouvelle " + System.nanoTime() : null)
+                .entiteNif(entrepriseId == null ? String.valueOf(System.nanoTime()) : null)
                 .build();
     }
 

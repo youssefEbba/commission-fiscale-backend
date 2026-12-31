@@ -132,17 +132,20 @@ class PasswordResetIT {
                 .isEqualTo(StatutDemandeResetPassword.EN_ATTENTE);
     }
 
+    /** Répondre 409 à la seconde demande disait à n'importe qui que l'adresse a un compte (27/12/2026). */
     @Test
-    void submitRequest_duplicatePending_returns409() {
-        restTemplate.postForEntity(
+    void submitRequest_duplicatePending_rendLaMemeReponse() {
+        ResponseEntity<Map> premiere = restTemplate.postForEntity(
                 baseUrl() + "/api/auth/password-reset/request",
-                jsonEntity(Map.of("email", TEST_EMAIL), null),
-                Map.class);
-        ResponseEntity<Map> second = restTemplate.postForEntity(
+                jsonEntity(Map.of("email", TEST_EMAIL), null), Map.class);
+        ResponseEntity<Map> seconde = restTemplate.postForEntity(
                 baseUrl() + "/api/auth/password-reset/request",
-                jsonEntity(Map.of("email", TEST_EMAIL), null),
-                Map.class);
-        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                jsonEntity(Map.of("email", TEST_EMAIL), null), Map.class);
+        assertThat(seconde.getStatusCode()).isEqualTo(premiere.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(seconde.getBody()).isEqualTo(premiere.getBody());
+        assertThat(demandeResetPasswordRepository.findAll().stream()
+                .filter(d -> TEST_EMAIL.equals(d.getEmail())
+                        && d.getStatut() == mr.gov.finances.sgci.domain.enums.StatutDemandeResetPassword.EN_ATTENTE).count()).isEqualTo(1);
     }
 
     @Test

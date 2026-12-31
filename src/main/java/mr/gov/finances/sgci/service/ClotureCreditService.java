@@ -12,6 +12,7 @@ import mr.gov.finances.sgci.domain.entity.TvaDeductibleStock;
 import mr.gov.finances.sgci.domain.enums.AuditAction;
 import mr.gov.finances.sgci.domain.enums.Role;
 import mr.gov.finances.sgci.domain.enums.MotifCloture;
+import mr.gov.finances.sgci.domain.enums.TypeOperationCloture;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
 import mr.gov.finances.sgci.domain.enums.StatutMarche;
 import mr.gov.finances.sgci.domain.enums.StatutTransfert;
@@ -117,6 +118,15 @@ public class ClotureCreditService {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, detail);
         }
         assertMotifCompatible(request.getMotif(), evaluation);
+        if (request.getMotif() != null && !request.getMotif().convientA(request.getTypeOperation())) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Ce motif ne convient pas à une " + (request.getTypeOperation() == TypeOperationCloture.ANNULATION
+                            ? "annulation" : "clôture"));
+        }
+        if (request.getMotif() == MotifCloture.AUTRE
+                && (request.getPrecisionMotif() == null || request.getPrecisionMotif().isBlank())) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Précisez le motif « Autre »");
+        }
 
         ClotureCredit existing = clotureCreditRepository.findByCertificatCreditId(c.getId()).orElse(null);
         if (existing != null && existing.getDateCloture() != null) {
@@ -142,6 +152,8 @@ public class ClotureCreditService {
         cc.setCertificatCredit(c);
         cc.setDateProposition(Instant.now());
         cc.setMotif(request.getMotif());
+        cc.setPrecisionMotif(request.getPrecisionMotif() != null && !request.getPrecisionMotif().isBlank()
+                ? request.getPrecisionMotif().trim() : null);
         cc.setTypeOperation(request.getTypeOperation());
         cc.setSoldeRestant(soldeRestant);
         cc.setApprouvee(null);
@@ -456,6 +468,7 @@ public class ClotureCreditService {
                 .dateProposition(cc.getDateProposition())
                 .dateCloture(cc.getDateCloture())
                 .motif(cc.getMotif())
+                .precisionMotif(cc.getPrecisionMotif())
                 .typeOperation(cc.getTypeOperation())
                 .soldeRestant(cc.getSoldeRestant())
                 .approuvee(cc.getApprouvee())

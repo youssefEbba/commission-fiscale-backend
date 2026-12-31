@@ -207,6 +207,9 @@ public class DossierGedService {
                 .entrepriseId(entrepriseId)
                 .demandeCorrectionId(demandeCorrectionId)
                 .certificatId(certificatId)
+                .certificatStatut(dossier.getCertificatCredit() != null ? dossier.getCertificatCredit().getStatut() : null)
+                .demandeCorrectionReference(dossier.getDemandeCorrection() != null
+                        ? dossier.getDemandeCorrection().getReference() : null)
                 .dateCreation(dossier.getDateCreation())
                 .etapes(etapes)
                 .build();

@@ -280,7 +280,7 @@ public class SousTraitanceService {
 
         Entreprise sousTraitantEntreprise = null;
         if (nif != null) {
-            sousTraitantEntreprise = entrepriseRepository.findByNif(nif).orElse(null);
+            sousTraitantEntreprise = entrepriseRepository.rechercherParNif(nif).orElse(null);
         }
         if (sousTraitantEntreprise == null) {
             sousTraitantEntreprise = Entreprise.builder()
@@ -487,6 +487,12 @@ public class SousTraitanceService {
                 .adresse(e.getAdresse())
                 .situationFiscale(e.getSituationFiscale())
                 .build();
+    }
+
+    public boolean estSousTraitantAutorise(Long certificatCreditId, Long entrepriseId) {
+        return certificatCreditId != null && entrepriseId != null
+                && repository.findByCertificatCreditIdAndSousTraitantEntrepriseIdAndStatut(
+                        certificatCreditId, entrepriseId, StatutSousTraitance.AUTORISEE).isPresent();
     }
 
     public void assertSousTraitantEntrepriseAuthorizedOnCertificat(Long certificatCreditId, Long sousTraitantEntrepriseId) {

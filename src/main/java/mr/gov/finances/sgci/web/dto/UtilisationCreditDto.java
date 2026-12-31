@@ -21,6 +21,10 @@ public class UtilisationCreditDto {
     private Long id;
     /** Référence lisible standardisée (ex. DU-01/2025). */
     private String reference;
+    /** Référence du dépôt, remplacée par le numéro du crédit (ex. {@code CR-0003-12-2026} devenue {@code 52/2026}). */
+    private String referenceDepot;
+    /** Rang de l'utilisation dans son crédit (le « 3 » de {@code UT 3/52/2026}) ; {@code null} pour un brouillon. */
+    private Integer rangCredit;
     private TypeUtilisation type;
     private Instant dateDemande;
     private BigDecimal montant;
@@ -55,6 +59,18 @@ public class UtilisationCreditDto {
     /** Circuit « Trésor » : motif et date de la dernière demande de correction adressée à la Douane. */
     private String motifCorrectionDgd;
     private Instant dateDemandeCorrectionDgd;
+    /** Circuit « Trésor », douane : échéance de la Douane pour valider le bulletin, puis sa validation. */
+    private Instant dateLimiteValidationDgd;
+    private Instant dateValidationDgd;
+    private String validationDgdPar;
+    /** {@code true} : validé par le système, la Douane ne s'étant pas prononcée dans le délai. */
+    private Boolean validationDgdAutomatique;
+    /** Circuit « Trésor », TVA intérieure : visa de la DGI sur la liquidation. */
+    private Instant dateVisaDgi;
+    private String visaDgiPar;
+    /** Rejet définitif : motif et date, affichés sur le dossier. */
+    private String motifRejet;
+    private Instant dateRejet;
 
     /** Libellé de l'opération dans le relevé de l'ancienne application, pour une utilisation reprise de l'archive. */
     private String origineArchiveLibelle;

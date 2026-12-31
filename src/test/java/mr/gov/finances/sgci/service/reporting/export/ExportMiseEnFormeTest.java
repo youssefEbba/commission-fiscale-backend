@@ -59,6 +59,9 @@ class ExportMiseEnFormeTest {
         String nom = (String) nomUnique.invoke(writer, "Impact : demandes traitées et taux de validation", deja);
         assertThat(nom).doesNotContain("  ").hasSizeLessThanOrEqualTo(31).startsWith("Impact - demandes");
         assertThat((String) nomUnique.invoke(writer, "Crédits sans date de validité", deja)).isEqualTo("Crédits sans date de validité");
+        // Les sections longues du reporting ont un nom court, au lieu d'un titre coupé (recette, R34).
+        assertThat((String) nomUnique.invoke(writer, "Impact : délais moyens de traitement par phase", deja))
+                .isEqualTo("Délais par phase");
         try (SXSSFWorkbook classeur = new SXSSFWorkbook()) {
             classeur.createSheet(nom);   // Excel accepte le nom
         }

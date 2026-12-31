@@ -1,5 +1,6 @@
 package mr.gov.finances.sgci;
 
+import mr.gov.finances.sgci.domain.circuit.DelaiValidationDouane;
 import mr.gov.finances.sgci.domain.document.OuvertureDocumentsPolicy;
 import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.DocumentUtilisationCredit;
@@ -26,6 +27,7 @@ import mr.gov.finances.sgci.service.DecisionUtilisationCreditService;
 import mr.gov.finances.sgci.service.UtilisationCreditService;
 import mr.gov.finances.sgci.service.WorkflowNotificationHelper;
 import mr.gov.finances.sgci.service.document.VisibiliteDocumentService;
+import mr.gov.finances.sgci.service.utilisation.UtilisationCreditOperations;
 import mr.gov.finances.sgci.web.dto.SaisirChequeRequest;
 import mr.gov.finances.sgci.web.dto.UtilisationCreditDto;
 import mr.gov.finances.sgci.web.exception.ApiException;
@@ -41,14 +43,17 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 /**
- * Circuit « Trésor » d'une utilisation en douane (notes du client, décembre 2026) : la DGTCP
- * instruit seule, la Douane ne corrige le bulletin que sur sa demande ; la DGTCP enregistre ses
+ * Circuit « Trésor » d'une utilisation en douane (note de service du 23/12/2026, P5) : la Douane valide
+ * le bulletin sous 48 heures, sinon le système ; la DGTCP instruit et peut demander une correction ; la DGTCP enregistre ses
  * quittances, liquide, génère le certificat et le transmet au Président, dont la signature rend les
  * pièces visibles à l'entreprise.
  */
@@ -61,6 +66,7 @@ class CircuitTresorUtilisationDouaneIT {
     private static final String QUITTANCE = "[{\"numeroQuittance\":\"QT-1\",\"dateQuittance\":\"2026-12-16T00:00:00Z\",\"montant\":1000}]";
 
     @Autowired private UtilisationCreditService service;
+    @Autowired private UtilisationCreditOperations operations;
     @Autowired private DecisionUtilisationCreditService decisionService;
     @Autowired private UtilisationCreditRepository utilisationRepository;
     @Autowired private CertificatCreditRepository certificatRepository;
@@ -90,11 +96,25 @@ class CircuitTresorUtilisationDouaneIT {
         preparerCredit();
         UtilisationDouaniere u = douane(true, AffectationTaxe.AU_CI);
 
-        assertThatThrownBy(() -> service.updateStatut(u.getId(), StatutUtilisation.EN_VERIFICATION, dgd))
-                .as("la Douane ne prend pas en charge").isInstanceOf(ApiException.class);
-        service.updateStatut(u.getId(), StatutUtilisation.EN_VERIFICATION, dgtcp);
+        assertThatThrownBy(() -> service.updateStatut(u.getId(), StatutUtilisation.EN_VERIFICATION, dgtcp))
+                .as("le Trésor attend la Douane").isInstanceOf(ApiException.class).hasMessageContaining("Douane");
+        assertThatThrownBy(() -> service.updateStatut(u.getId(), StatutUtilisation.VISE, dgtcp))
+                .as("pas de raccourci vers la liquidation validée").isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.validerLiquidationTresor(u.getId(), dgtcp))
+                .isInstanceOf(ApiException.class).hasMessageContaining("attend la validation de la Douane");
+        assertThatThrownBy(() -> service.validerBulletinDgd(u.getId(), null, dgtcp))
+                .as("la validation revient à la Douane").isInstanceOf(ApiException.class);
+
+        UtilisationCreditDto valide = service.validerBulletinDgd(u.getId(), null, dgd);
+        assertThat(valide.getStatut()).isEqualTo(StatutUtilisation.EN_VERIFICATION);
+        assertThat(valide.getDateValidationDgd()).isNotNull();
+        assertThat(valide.getValidationDgdPar()).isNotBlank();
+        assertThat(valide.getValidationDgdAutomatique()).isFalse();
+        assertThat(valide.getDateLimiteValidationDgd()).as("plus d'échéance une fois validé").isNull();
+        assertThatThrownBy(() -> service.validerBulletinDgd(u.getId(), null, dgd))
+                .as("une seule fois").isInstanceOf(ApiException.class).hasMessageContaining("déjà validé");
         assertThatThrownBy(() -> service.visaDgd(u.getId(), "[]", null, dgd))
-                .as("plus de visa de la Douane").isInstanceOf(ApiException.class);
+                .as("pas le visa de l'ancien circuit").isInstanceOf(ApiException.class);
 
         UtilisationCreditDto vise = service.validerLiquidationTresor(u.getId(), dgtcp);
         assertThat(vise.getStatut()).isEqualTo(StatutUtilisation.VISE);
@@ -141,7 +161,7 @@ class CircuitTresorUtilisationDouaneIT {
     void correctionDemandeeALaDouane_puisChequePourLaPartAPayer() throws Exception {
         preparerCredit();
         UtilisationDouaniere u = douane(true, AffectationTaxe.AU_CI);
-        service.updateStatut(u.getId(), StatutUtilisation.EN_VERIFICATION, dgtcp);
+        service.validerBulletinDgd(u.getId(), null, dgd);
 
         assertThatThrownBy(() -> service.demanderCorrectionDgd(u.getId(), " ", dgtcp))
                 .as("motif obligatoire").isInstanceOf(ApiException.class);
@@ -171,6 +191,11 @@ class CircuitTresorUtilisationDouaneIT {
 
         assertThatThrownBy(() -> service.saisirQuittances(u.getId(), QUITTANCE, null, dgtcp))
                 .as("le chèque d'abord").isInstanceOf(ApiException.class).hasMessageContaining("chèque");
+        assertThatThrownBy(() -> service.saisirCheque(u.getId(), SaisirChequeRequest.builder().banqueNom("BMCI")
+                .numeroCheque("CHQ-" + System.nanoTime()).montantCheque(BigDecimal.valueOf(60)).build(),
+                pdf(), compte("entreprise")))
+                .as("chèque inférieur à la part à payer (recette, R07)")
+                .isInstanceOf(ApiException.class).hasMessageContaining("inférieur");
         service.saisirCheque(u.getId(), SaisirChequeRequest.builder().banqueNom("BMCI")
                 .numeroCheque("CHQ-" + System.nanoTime()).montantCheque(BigDecimal.valueOf(100)).build(),
                 pdf(), compte("entreprise"));
@@ -208,15 +233,108 @@ class CircuitTresorUtilisationDouaneIT {
 
     @Test
     @Transactional
-    void laDouane_nIntervientQueSurDemande() {
+    void sansReponseDeLaDouaneEn48Heures_leSystemeValide() {
+        preparerCredit();
+        Instant maintenant = Instant.now();
+        UtilisationDouaniere recente = douane(true, AffectationTaxe.AU_CI);
+        UtilisationDouaniere echue = deposeeIlYA(49, true);
+        UtilisationDouaniere ancienCircuit = deposeeIlYA(49, false);
+        // Déposé avant que la règle existe : 48 heures à partir de sa mise en service, pas de son dépôt.
+        UtilisationDouaniere avantLaRegle = deposeeIlYA(49, true);
+        avantLaRegle.setDateLimiteValidationDgd(null);
+        utilisationRepository.saveAndFlush(avantLaRegle);
+        assertThat(operations.validerBulletinAutomatiquement(avantLaRegle.getId(), maintenant)).isFalse();
+        assertThat(operations.ouvrirDelaisManquants()).isPositive();
+        assertThat(utilisationRepository.findById(avantLaRegle.getId()).orElseThrow().getDateLimiteValidationDgd())
+                .isCloseTo(maintenant.plus(48, ChronoUnit.HOURS), within(1, ChronoUnit.MINUTES));
+
+        List<Long> aValider = utilisationRepository.findIdsBulletinsEchus(DelaiValidationDouane.ATTENTE_DOUANE,
+                maintenant);
+        assertThat(aValider).contains(echue.getId())
+                .doesNotContain(recente.getId(), ancienCircuit.getId(), avantLaRegle.getId());
+
+        assertThat(service.findById(recente.getId(), dgd).getDateLimiteValidationDgd())
+                .as("échéance affichée : 48 heures après le dépôt")
+                .isCloseTo(recente.getDateDemande().plus(48, ChronoUnit.HOURS), within(1, ChronoUnit.SECONDS));
+        assertThat(operations.validerBulletinAutomatiquement(recente.getId(), maintenant)).isFalse();
+        assertThat(operations.validerBulletinAutomatiquement(ancienCircuit.getId(), maintenant)).isFalse();
+        assertThat(operations.validerBulletinAutomatiquement(echue.getId(), maintenant)).isTrue();
+        assertThat(operations.validerBulletinAutomatiquement(echue.getId(), maintenant)).as("une seule fois").isFalse();
+
+        UtilisationCreditDto valide = service.findById(echue.getId(), dgtcp);
+        assertThat(valide.getStatut()).isEqualTo(StatutUtilisation.EN_VERIFICATION);
+        assertThat(valide.getValidationDgdAutomatique()).isTrue();
+        assertThat(valide.getValidationDgdPar()).isNull();
+        assertThat(service.validerLiquidationTresor(echue.getId(), dgtcp).getStatut()).isEqualTo(StatutUtilisation.VISE);
+    }
+
+    @Test
+    @Transactional
+    void unePieceDemandeeParLaDouane_arreteLeDelai_quiRepartEntier() {
+        preparerCredit();
+        UtilisationDouaniere u = deposeeIlYA(47, true);
+        var rejet = decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP, "Bulletin illisible",
+                Set.of("BULLETIN_LIQUIDATION"), dgd);
+        assertThat(utilisationRepository.findById(u.getId()).orElseThrow().getStatut()).isEqualTo(StatutUtilisation.INCOMPLETE);
+        assertThat(operations.validerBulletinAutomatiquement(u.getId(), Instant.now().plus(30, ChronoUnit.DAYS)))
+                .as("pas de validation pendant l'attente de l'entreprise").isFalse();
+
+        decisionService.resolveRejetTemp(rejet.getId(), dgd);
+        UtilisationCreditDto revenue = service.findById(u.getId(), dgd);
+        assertThat(revenue.getStatut()).isEqualTo(StatutUtilisation.A_RECONTROLER);
+        assertThat(revenue.getDateLimiteValidationDgd()).isAfter(Instant.now().plus(47, ChronoUnit.HOURS));
+        assertThat(service.validerBulletinDgd(u.getId(), null, dgd).getStatut()).isEqualTo(StatutUtilisation.EN_VERIFICATION);
+    }
+
+    @Test
+    @Transactional
+    void apresUnRejetDuTresor_leBulletinRepasseDevantLaDouane() {
+        preparerCredit();
+        UtilisationDouaniere u = douane(true, AffectationTaxe.AU_CI);
+        service.validerBulletinDgd(u.getId(), null, dgd);
+
+        var rejet = decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP, "Facture manquante",
+                Set.of("BULLETIN_LIQUIDATION"), dgtcp);
+        decisionService.resolveRejetTemp(rejet.getId(), dgtcp);
+
+        UtilisationCreditDto revenue = service.findById(u.getId(), dgd);
+        assertThat(revenue.getStatut()).isEqualTo(StatutUtilisation.A_RECONTROLER);
+        assertThat(revenue.getDateValidationDgd()).as("la validation est à refaire").isNull();
+        assertThatThrownBy(() -> service.validerLiquidationTresor(u.getId(), dgtcp)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    @Transactional
+    void lAdministrateurSuppleeLaDouane_avecUnMotif() {
+        preparerCredit();
+        UtilisationDouaniere u = douane(true, AffectationTaxe.AU_CI);
+        assertThatThrownBy(() -> service.validerBulletinDgd(u.getId(), " ", compte("admin")))
+                .isInstanceOf(ApiException.class).hasMessageContaining("motif");
+        assertThat(service.validerBulletinDgd(u.getId(), "Agent absent", compte("admin")).getStatut())
+                .isEqualTo(StatutUtilisation.EN_VERIFICATION);
+    }
+
+    @Test
+    @Transactional
+    void chacunAgitASonEtape() {
         preparerCredit();
         UtilisationDouaniere u = douane(true, AffectationTaxe.AU_CI);
 
+        assertThatThrownBy(() -> decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP,
+                "pièce manquante", Set.of("BULLETIN_LIQUIDATION"), dgtcp))
+                .as("le Trésor attend la Douane").isInstanceOf(ApiException.class).hasMessageContaining("Douane");
+        assertThatThrownBy(() -> service.updateStatut(u.getId(), StatutUtilisation.REJETEE, "motif", dgtcp))
+                .isInstanceOf(ApiException.class).hasMessageContaining("Douane");
+        assertThatThrownBy(() -> decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP,
+                "pièce manquante", null, compte("dgi")))
+                .isInstanceOf(ApiException.class).hasMessageContaining("informée");
         assertThatThrownBy(() -> service.corrigerParDgd(u.getId(), "[]", pdf(), dgd))
                 .isInstanceOf(ApiException.class).hasMessageContaining("Aucune correction");
+        service.validerBulletinDgd(u.getId(), null, dgd);
         assertThatThrownBy(() -> decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP,
                 "pièce manquante", null, dgd))
-                .isInstanceOf(ApiException.class).hasMessageContaining("Trésor instruit seul");
+                .as("après sa validation, la Douane n'intervient que sur demande")
+                .isInstanceOf(ApiException.class).hasMessageContaining("n'attend pas la Douane");
         assertThatThrownBy(() -> service.updateStatut(u.getId(), StatutUtilisation.REJETEE, dgd))
                 .isInstanceOf(ApiException.class);
     }
@@ -267,6 +385,7 @@ class CircuitTresorUtilisationDouaneIT {
         u.setStatut(StatutUtilisation.DEMANDEE);
         u.setCircuitTresor(circuitTresor);
         u.setDateDemande(Instant.now());
+        u.setDateLimiteValidationDgd(u.getDateDemande().plus(48, ChronoUnit.HOURS));
         u.setMontant(BigDecimal.valueOf(1000));
         u.setCertificatCredit(cert);
         u.setEntreprise(cert.getEntreprise());
@@ -277,6 +396,13 @@ class CircuitTresorUtilisationDouaneIT {
                 ligne(saved, "TVA", 300, proposition),
                 ligne(saved, "RS", 100, proposition)));
         return saved;
+    }
+
+    private UtilisationDouaniere deposeeIlYA(int heures, boolean circuitTresor) {
+        UtilisationDouaniere u = douane(circuitTresor, AffectationTaxe.AU_CI);
+        u.setDateDemande(Instant.now().minus(heures, ChronoUnit.HOURS));
+        u.setDateLimiteValidationDgd(u.getDateDemande().plus(48, ChronoUnit.HOURS));
+        return (UtilisationDouaniere) utilisationRepository.saveAndFlush(u);
     }
 
     private static LigneBulletinLiquidation ligne(UtilisationDouaniere u, String code, long valeur, AffectationTaxe aff) {

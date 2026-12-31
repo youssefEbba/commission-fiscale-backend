@@ -30,7 +30,12 @@ public class ClotureCredit {
     private Instant dateCloture;
 
     @Enumerated(EnumType.STRING)
+    @Column(length = 32)
     private MotifCloture motif;
+
+    /** Précision libre du motif ; obligatoire pour le motif « Autre ». */
+    @Column(name = "precision_motif", length = 1000)
+    private String precisionMotif;
 
     @Enumerated(EnumType.STRING)
     private TypeOperationCloture typeOperation;

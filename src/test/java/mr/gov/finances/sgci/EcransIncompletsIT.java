@@ -191,14 +191,14 @@ class EcransIncompletsIT {
         assertThatThrownBy(() -> avenantService.modifier(a.getId(),
                 ModifierAvenantRequest.builder().type(TypeAvenant.JURIDIQUE).build(), compte("entreprise")))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("ANNULE");
+                .hasMessageContaining("Cet avenant est retiré : il ne peut plus être modifié");
     }
 
     @Test
     @Transactional
     void unAvenantPrisEnChargeNeSeRetirePlus() {
         AvenantDto a = avenantService.deposer(depotAvenant(), compte("entreprise"));
-        avenantService.rejeter(a.getId(), "Pièces manquantes", compte("dgtcp"));
+        avenantService.prendreEnCharge(a.getId(), null, compte("dgtcp"));
         assertThatThrownBy(() -> avenantService.retirer(a.getId(), null, compte("entreprise")))
                 .isInstanceOf(ApiException.class);
     }

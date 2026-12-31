@@ -117,8 +117,10 @@ public final class LotArchiveDtos {
         /** Un certificat « ARCHIVE-n° » existe déjà : il sera complété. */
         private boolean dejaRepris;
         private String statut;
-        /** Ce qui manque pour être PRET : NUMERO, DATE, ENTREPRISE, AUTORITE, CONVENTION, MARCHE, ANOMALIES. */
+        /** Ce qui manque pour être PRET : NUMERO, DATE, ANOMALIES. */
         private List<String> manquants;
+        /** Entités encore inconnues, sans effet sur l'import : ENTREPRISE, AUTORITE, CONVENTION, MARCHE. */
+        private List<String> entitesManquantes;
 
         private Long certificatId;
         private String certificatReference;
@@ -167,6 +169,57 @@ public final class LotArchiveDtos {
     public static class ImportRequest {
         /** Crédits à importer ; absent, tous les crédits PRET du lot. */
         private List<Long> creditIds;
+    }
+
+    /** Bilan de la reprise d'une situation en une seule action. */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RepriseResultatDto {
+        private Long lotId;
+        private String nomFichier;
+        private int nbCredits;
+        /** Crédits créés, complétés de nouvelles utilisations, ou déjà à jour. */
+        private int crees;
+        private int completes;
+        private int inchanges;
+        private int erreurs;
+        /** Crédits laissés de côté : sans numéro ni date, ou montants à confirmer. */
+        private int laissesDeCote;
+        private int utilisationsAjoutees;
+        /** Crédits dont le solde diffère du fichier (déjà utilisés dans l'application). */
+        private int ecartsDeSolde;
+        /** Nombre de crédits à qui il manque chaque entité (ENTREPRISE, AUTORITE, CONVENTION, MARCHE). */
+        @Builder.Default
+        private Map<String, Integer> entitesManquantes = new java.util.TreeMap<>();
+        private List<LigneRepriseDto> credits;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class LigneRepriseDto {
+        /** Crédit du lot. */
+        private Long creditId;
+        private String numeroCredit;
+        private String nif;
+        private Long certificatId;
+        private String reference;
+        private String entrepriseRaisonSociale;
+        /** CREE, COMPLETE, INCHANGE, ERREUR, A_VERIFIER ou IGNORE. */
+        private String resultat;
+        private int utilisationsDuFichier;
+        private int utilisationsAjoutees;
+        private BigDecimal soldeDouanierFichier;
+        private BigDecimal soldeInterieurFichier;
+        private BigDecimal soldeDouanier;
+        private BigDecimal soldeInterieur;
+        private Boolean soldesConformes;
+        private List<String> entitesManquantes;
+        private List<String> anomalies;
+        private String message;
     }
 
     @Data

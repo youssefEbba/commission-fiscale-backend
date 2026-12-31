@@ -2,6 +2,7 @@ package mr.gov.finances.sgci.service;
 
 import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.DemandeCorrection;
+import mr.gov.finances.sgci.domain.enums.DecisionCorrectionType;
 import mr.gov.finances.sgci.domain.enums.Role;
 import org.springframework.stereotype.Component;
 
@@ -14,14 +15,10 @@ import java.util.Set;
  * certificat de crédit, ainsi que les documents attendus pour certains de ces visas.
  * <p>
  * Pour la demande de correction, les quatre rôles (DGD, DGTCP, DGI, DGB) visent <b>toujours</b>,
- * quel que soit le montage financier. Seul le document exigé pour valider le visa varie selon les
- * enveloppes de crédit déclarées :
- * <ul>
- *   <li>{@code creditExterieur > 0} (même si {@code creditInterieur > 0} aussi) → la <b>DGD</b> doit
- *   déposer l'offre fiscale corrigée avant de viser ;</li>
- *   <li>{@code creditExterieur == 0} et {@code creditInterieur > 0} → la <b>DGI</b> doit déposer le
- *   document crédit intérieur avant de viser.</li>
- * </ul>
+ * quel que soit le montage financier. La <b>DGD</b> évalue l'offre, dépose l'offre fiscale corrigée et
+ * vise en premier, y compris quand le crédit est seulement intérieur (note de service du 23/12/2026,
+ * P2). Jusque-là la DGI visait en premier dans ce cas : une demande où elle l'a déjà fait garde cette
+ * règle jusqu'à son terme.
  * Le certificat de crédit (mise en place) conserve son propre calcul, inchangé, basé sur les
  * enveloppes de crédit ({@link #requiredRolesForCertificat}).
  */
@@ -38,24 +35,30 @@ public class VisaRequirementResolver {
         return EnumSet.copyOf(CORRECTION_BASE);
     }
 
-    /** {@code true} si la DGD doit déposer l'offre fiscale corrigée avant de viser (crédit extérieur positif). */
+    /** {@code true} si la DGD doit déposer l'offre fiscale corrigée avant de viser. */
     public boolean isOffreFiscaleCorrigeeRequiredForCorrection(DemandeCorrection demande) {
-        return demande != null && isPositive(demande.getCreditExterieur());
+        return demande != null && !dejaCorrigeeParLaDgi(demande);
+    }
+
+    /** La DGI a-t-elle arrêté les crédits elle-même, sous la règle antérieure ? */
+    private boolean dejaCorrigeeParLaDgi(DemandeCorrection demande) {
+        return demande.getDecisions() != null && demande.getDecisions().stream()
+                .anyMatch(d -> d.getRole() == Role.DGI && d.getDecision() == DecisionCorrectionType.VISA
+                        && d.getCreditInterieurRetenu() != null);
     }
 
     /**
-     * {@code true} si la DGI doit déposer le document crédit intérieur avant de viser
-     * (crédit intérieur positif et crédit extérieur nul — cas exclusivement intérieur).
+     * {@code true} si le visa de la DGI porte le document crédit intérieur : seulement les demandes
+     * qu'elle a déjà corrigées sous la règle antérieure.
      */
     public boolean isCreditInterieurDocumentRequiredForCorrection(DemandeCorrection demande) {
-        return demande != null && isPositive(demande.getCreditInterieur()) && !isPositive(demande.getCreditExterieur());
+        return demande != null && dejaCorrigeeParLaDgi(demande);
     }
 
     /**
-     * Rôle devant viser en premier pour la demande de correction : celui à qui un document
-     * pré-visa est demandé (DGD si offre fiscale corrigée requise, sinon DGI si crédit intérieur
-     * requis). Les autres rôles ne peuvent se prononcer tant que ce visa n'est pas posé.
-     * {@code null} si aucun document pré-visa n'est exigé (aucune contrainte de séquencement).
+     * Rôle devant viser en premier pour la demande de correction : la DGD, ou la DGI si elle a déjà
+     * corrigé la demande sous la règle antérieure. Les autres rôles ne peuvent se prononcer tant que
+     * ce visa n'est pas posé.
      */
     public Role firstVisaRoleForCorrection(DemandeCorrection demande) {
         if (isOffreFiscaleCorrigeeRequiredForCorrection(demande)) {

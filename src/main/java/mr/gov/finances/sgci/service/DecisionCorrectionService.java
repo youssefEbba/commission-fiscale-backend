@@ -297,8 +297,7 @@ public class DecisionCorrectionService {
      * statut autorisé, visa pas déjà posé, aucun rejet temporaire ouvert, visa préalable respecté
      * et, surtout, <b>document exigé présent</b> :
      * <ul>
-     *   <li>DGD -> {@code OFFRE_FISCALE_CORRIGEE} lorsque le crédit extérieur est positif ;</li>
-     *   <li>DGI -> {@code CREDIT_INTERIEUR} lorsque la demande est exclusivement intérieure ;</li>
+     *   <li>DGD -> {@code OFFRE_FISCALE_CORRIGEE} ;</li>
      *   <li>PRESIDENT -> {@code LETTRE_ADOPTION}.</li>
      * </ul>
      * L'administrateur peut téléverser ce document dans le même appel ({@code file}) ; s'il ne
@@ -516,8 +515,7 @@ public class DecisionCorrectionService {
     /**
      * Ce visa doit-il porter les crédits corrigés ?
      *
-     * <p>Oui pour la direction qui dépose l'offre corrigée : la DGD s'il y a un crédit extérieur,
-     * sinon la DGI. C'est exactement le visa qui exige un document de correction — d'où le même
+     * <p>Oui pour la direction qui dépose l'offre corrigée : la DGD. C'est exactement le visa qui exige un document de correction — d'où le même
      * prédicat, plutôt qu'une seconde règle qui pourrait diverger.
      */
     private boolean saisieMontantsExigee(DemandeCorrection demande, Role role) {

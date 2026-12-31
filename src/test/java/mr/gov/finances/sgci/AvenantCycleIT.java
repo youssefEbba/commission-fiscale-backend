@@ -133,6 +133,22 @@ class AvenantCycleIT {
 
     @Test
     @Transactional
+    void lesMessagesDEtapeSontLisibles() {
+        preparerCertificat();
+        AvenantDto a = service.deposer(depot(TypeAvenant.JURIDIQUE), entreprise);
+        service.prendreEnCharge(a.getId(), null, dgtcp);
+
+        assertThatThrownBy(() -> service.retirer(a.getId(), null, entreprise))
+                .hasMessage("Cet avenant est en cours de traitement : il ne peut plus être retiré. "
+                        + "Seul un avenant déposé, pas encore pris en charge par la DGTCP, peut l'être.");
+        assertThatThrownBy(() -> service.appliquer(a.getId(), null, dgtcp))
+                .hasMessage("Impossible d'appliquer l'avenant : il est en cours de traitement, alors qu'il doit être adopté.");
+        assertThatThrownBy(() -> service.prendreEnCharge(a.getId(), null, dgtcp))
+                .hasMessage("Impossible de prendre en charge l'avenant : il est en cours de traitement, alors qu'il doit être déposé.");
+    }
+
+    @Test
+    @Transactional
     void laDgtcpPrendEnChargeEtLePresidentAdopteUnAvenantNonFinancier() {
         preparerCertificat();
         AvenantDto a = service.deposer(depot(TypeAvenant.JURIDIQUE), entreprise);
@@ -186,8 +202,14 @@ class AvenantCycleIT {
         preparerCertificat();
         AvenantDto a = service.deposer(depot(TypeAvenant.CONTRAT), entreprise);
 
-        assertThatThrownBy(() -> service.rejeter(a.getId(), " ", dgtcp)).isInstanceOf(ApiException.class);
-        AvenantDto rejete = service.rejeter(a.getId(), "Pièces insuffisantes", dgtcp);
+        assertThatThrownBy(() -> service.rejeter(a.getId(), "Trop tôt", president))
+                .as("après l'examen de la DGTCP").isInstanceOf(ApiException.class);
+        service.prendreEnCharge(a.getId(), null, dgtcp);
+        assertThatThrownBy(() -> service.rejeter(a.getId(), "Pièces insuffisantes", dgtcp))
+                .as("la DGTCP examine, elle ne rejette pas (note de service du 23/12/2026, P7)")
+                .satisfies(e -> assertThat(((ApiException) e).getCode()).isEqualTo(ApiErrorCode.ROLE_FORBIDDEN));
+        assertThatThrownBy(() -> service.rejeter(a.getId(), " ", president)).isInstanceOf(ApiException.class);
+        AvenantDto rejete = service.rejeter(a.getId(), "Pièces insuffisantes", president);
 
         assertThat(rejete.getStatut()).isEqualTo(StatutAvenant.REJETE);
         assertThat(rejete.getMotifRejet()).isEqualTo("Pièces insuffisantes");

@@ -52,6 +52,8 @@ public class CertificatVerificationService {
 
         return certificatCreditRepository.findByNumero(numero)
                 .or(() -> certificatCreditRepository.findByReference(numero))
+                // Référence imprimée avant l'attribution du numéro du crédit (CR-0003-12-2026 → 52/2026).
+                .or(() -> certificatCreditRepository.findFirstByReferenceDepotIgnoreCase(numero))
                 .map(this::buildFound)
                 .orElseGet(() -> buildNotFound(numero));
     }

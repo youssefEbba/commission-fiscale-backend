@@ -63,6 +63,8 @@ public class VerificationPubliqueService {
         // La référence CR-… est celle que l'entreprise connaît ; le numéro technique reste accepté (A14).
         return certificatCreditRepository.findByNumero(code)
                 .or(() -> certificatCreditRepository.findByReference(code))
+                // Référence imprimée avant l'attribution du numéro du crédit (CR-0003-12-2026 → 52/2026).
+                .or(() -> certificatCreditRepository.findFirstByReferenceDepotIgnoreCase(code))
                 .map(c -> depuisCertificat(c, code))
                 .orElseGet(() -> introuvable(code));
     }

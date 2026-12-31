@@ -1,7 +1,10 @@
 package mr.gov.finances.sgci.web.dto.archive;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -16,21 +19,65 @@ public final class ArchiveCreditAdminDtos {
     private ArchiveCreditAdminDtos() {
     }
 
-    /** Le rattachement voulu : le marché est facultatif ({@code null} = aucun marché). */
+    /**
+     * Le rattachement voulu. Le marché est facultatif ({@code null} = aucun marché) ; une entreprise, une
+     * autorité ou une convention absente laisse celle du crédit telle quelle.
+     */
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
     @Builder
     public static class RattachementRequest {
-        @NotNull
         private Long entrepriseId;
-        @NotNull
         private Long autoriteContractanteId;
-        @NotNull
         private Long conventionId;
         private Long marcheId;
         @NotBlank
         private String motif;
+    }
+
+    /** Entités à ajouter à un crédit repris qui ne les a pas encore ; chaque champ est facultatif. */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class CompletionRequest {
+        private Long entrepriseId;
+        private Long autoriteContractanteId;
+        private Long conventionId;
+        private Long marcheId;
+        /** L'entreprise choisie n'a pas le NIF du crédit, et c'est voulu. */
+        private Boolean confirmerNifDifferent;
+    }
+
+    /** Un crédit repris auquel il manque une entité. */
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class CreditARattacherDto {
+        private Long certificatId;
+        private String reference;
+        private String statut;
+        private Instant dateCredit;
+        /** NIF et marché tels que l'ancienne application les écrivait. */
+        private String nif;
+        private String referenceMarche;
+        private BigDecimal montantDouanier;
+        private BigDecimal montantInterieur;
+        private BigDecimal soldeDroits;
+        private BigDecimal soldeTvaImportation;
+        private BigDecimal soldeInterieur;
+        private Long entrepriseId;
+        private String entrepriseRaisonSociale;
+        private Long autoriteContractanteId;
+        private String autoriteContractanteNom;
+        private Long conventionId;
+        private String conventionReference;
+        private Long marcheId;
+        private String marcheNumero;
+        /** ENTREPRISE, AUTORITE, CONVENTION, MARCHE. */
+        private List<String> manquants;
     }
 
     /** Un crédit d'archive : son rattachement actuel et ce qu'une suppression effacerait. */

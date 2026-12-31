@@ -81,6 +81,9 @@ public class ImportArchiveCreditService {
     /** Préfixe du numéro (et de la référence) d'un crédit repris : « ARCHIVE- » + N° Credit du relevé. */
     public static final String PREFIXE_NUMERO = "ARCHIVE-";
 
+    /** Longueur minimale d'un numéro de marché reconnu à l'intérieur d'un autre. */
+    private static final int INCLUSION_MIN = 12;
+
     private final ReleveArchiveParser parser;
     private final CertificatCreditRepository certificatRepository;
     private final UtilisationCreditRepository utilisationRepository;
@@ -92,6 +95,7 @@ public class ImportArchiveCreditService {
     private final ReferentielTaxeRepository referentielTaxeRepository;
     private final TransfertCreditRepository transfertCreditRepository;
     private final TvaDeductibleStockRepository tvaStockRepository;
+    private final mr.gov.finances.sgci.service.NumerotationDossiersService numerotation;
 
     // ------------------------------------------------------------------
     // Aperçu — aucune écriture
@@ -152,13 +156,50 @@ public class ImportArchiveCreditService {
                 .or(() -> certificatRepository.findByNumero(numero));
     }
 
-    /** Un crédit déjà repris est refusé à l'import : il n'est ni dupliqué ni complété. */
+    /**
+     * Import d'un relevé seul : un crédit déjà repris est refusé. L'import par fichier de période, lui,
+     * le complète (voir {@link #signalerNumeroPris}).
+     */
     public void refuserSiDejaRepris(ReleveArchiveDto releve) {
         certificatExistant(releve).ifPresent(existant -> {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Ce crédit a déjà été repris ("
                     + (existant.getReference() != null ? existant.getReference() : existant.getNumero())
                     + ") : import refusé.");
         });
+        // Les crédits ouverts dans l'application continuent la numérotation de l'archive (52/2026) :
+        // un relevé dont le N° Credit est déjà celui d'un de ces crédits ne peut pas être repris.
+        String base = numeroCertificat(releve).substring(PREFIXE_NUMERO.length());
+        certificatRepository.findByReference(base)
+                .filter(c -> c.getNumero() == null || !c.getNumero().startsWith(PREFIXE_NUMERO))
+                .ifPresent(c -> {
+                    throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le numéro " + base
+                            + " est déjà celui d'un crédit ouvert dans l'application : import refusé.");
+                });
+    }
+
+    /**
+     * Les crédits ouverts dans l'application continuent la numérotation de l'archive : le N° Credit d'un
+     * relevé peut donc être déjà celui d'un de ces crédits. Même entreprise : c'est sans doute le même
+     * crédit, une personne doit trancher. Entreprise différente : le relevé est repris et garde la
+     * référence « ARCHIVE-… », qui le distingue.
+     */
+    public void signalerNumeroPris(ReleveArchiveDto releve) {
+        if (certificatExistant(releve).isPresent()) {
+            return;
+        }
+        String base = numeroCertificat(releve).substring(PREFIXE_NUMERO.length());
+        certificatRepository.findByReference(base)
+                .filter(c -> c.getNumero() == null || !c.getNumero().startsWith(PREFIXE_NUMERO))
+                .ifPresent(c -> {
+                    String nif = normaliserNif(releve.getNif());
+                    if (nif != null && c.getEntreprise() != null && nif.equals(normaliserNif(c.getEntreprise().getNif()))) {
+                        throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le crédit " + base
+                                + " est déjà ouvert dans l'application pour la même entreprise : vérifiez qu'il ne "
+                                + "s'agit pas du même crédit avant de le reprendre.");
+                    }
+                    releve.getAnomalies().add("Le numéro " + base + " est déjà celui d'un autre crédit ouvert dans "
+                            + "l'application : le crédit repris garde la référence " + PREFIXE_NUMERO + base + ".");
+                });
     }
 
     /**
@@ -198,9 +239,14 @@ public class ImportArchiveCreditService {
         if (reference == null) {
             return;
         }
+        // L'égalité l'emporte sur l'inclusion, et un marché encore libre sur un marché qui porte déjà un dossier.
         contexte.marches().stream()
                 .filter(m -> correspond(reference, m.getNumeroMarche()) || correspond(reference, m.getReference()))
-                .findFirst()
+                .min(java.util.Comparator
+                        .comparing((Marche m) -> !reference.equals(normaliserReference(m.getNumeroMarche()))
+                                && !reference.equals(normaliserReference(m.getReference())))
+                        .thenComparing(m -> m.getDemandeCorrection() != null)
+                        .thenComparing(Marche::getId))
                 .ifPresent(m -> {
                     releve.setMarcheRapprocheId(m.getId());
                     releve.setMarcheRapprocheNumero(m.getNumeroMarche());
@@ -243,6 +289,55 @@ public class ImportArchiveCreditService {
                 }
             }
         }
+        proposerAutoriteParSigle(releve, contexte, segments);
+    }
+
+    /**
+     * Les autorités enregistrées n'ont pas de code, mais les marchés déjà rattachés apprennent à qui
+     * appartient chaque sigle : tous les marchés « …/CPMP/MHA/… » sont au ministère de l'Hydraulique.
+     * Un sigle ne compte que s'il désigne toujours la même autorité (deux marchés au moins, tous
+     * d'accord, ou neuf sur dix quand ils sont plus nombreux), et l'autorité n'est proposée que si tous
+     * les sigles connus de la référence s'accordent. Au moindre doute, rien n'est proposé.
+     */
+    private void proposerAutoriteParSigle(ReleveArchiveDto releve, ContexteRapprochement contexte, List<String> segments) {
+        Map<String, Map<Long, Set<String>>> parSigle = new HashMap<>();
+        Map<Long, AutoriteContractante> autorites = new HashMap<>();
+        for (Marche m : contexte.marches()) {
+            AutoriteContractante ac = m.getAutoriteContractante();
+            if (ac == null || m.getNumeroMarche() == null) {
+                continue;
+            }
+            autorites.put(ac.getId(), ac);
+            String numero = normaliserReference(m.getNumeroMarche());
+            for (String sigle : sigles(m.getNumeroMarche())) {
+                parSigle.computeIfAbsent(sigle, k -> new HashMap<>())
+                        .computeIfAbsent(ac.getId(), k -> new HashSet<>()).add(String.valueOf(numero));
+            }
+        }
+        Set<Long> designees = new HashSet<>();
+        for (String segment : new HashSet<>(segments)) {
+            Map<Long, Set<String>> votes = parSigle.get(segment);
+            if (votes == null || !segment.matches(".*[A-Z].*")) {
+                continue;
+            }
+            int total = votes.values().stream().mapToInt(Set::size).sum();
+            votes.entrySet().stream()
+                    .filter(e -> total >= 2 && e.getValue().size() * 10 >= total * 9)
+                    .forEach(e -> designees.add(e.getKey()));
+        }
+        if (designees.size() == 1) {
+            AutoriteContractante ac = autorites.get(designees.iterator().next());
+            releve.setAutoriteRapprocheeId(ac.getId());
+            releve.setAutoriteRapprocheeNom(ac.getNom());
+            releve.setAutoriteRapprocheeSource("SIGLE");
+        }
+    }
+
+    private static Set<String> sigles(String reference) {
+        return Arrays.stream(reference.toUpperCase().split("[/\\\\\\s]+"))
+                .map(String::trim)
+                .filter(s -> s.length() >= 2 && s.matches(".*[A-Z].*"))
+                .collect(Collectors.toSet());
     }
 
     /** La convention s'impose quand l'autorité n'en a qu'une ; sinon l'opérateur choisit. */
@@ -259,7 +354,17 @@ public class ImportArchiveCreditService {
     /** Rapprochement souple : la référence du relevé est souvent un fragment de celle du marché. */
     private boolean correspond(String referenceReleve, String valeurBase) {
         String base = normaliserReference(valeurBase);
-        return base != null && (base.contains(referenceReleve) || referenceReleve.contains(base));
+        if (base == null) {
+            return false;
+        }
+        if (base.equals(referenceReleve)) {
+            return true;
+        }
+        // Un numéro court ou sans chiffre (« Contrat SN », « DAO- ») est inclus dans n'importe quoi :
+        // l'import se faisant sans validation humaine, l'inclusion ne vaut que pour un numéro complet.
+        String inclus = base.length() < referenceReleve.length() ? base : referenceReleve;
+        return inclus.length() >= INCLUSION_MIN && inclus.chars().filter(Character::isDigit).count() >= 4
+                && (base.contains(referenceReleve) || referenceReleve.contains(base));
     }
 
     private String normaliserReference(String valeur) {
@@ -308,8 +413,7 @@ public class ImportArchiveCreditService {
                                                    Marche marche, boolean confirmerMalgreAnomalies,
                                                    AuthenticatedUser user) {
         String numero = numeroCertificat(releve);
-        // L'import refuse un crédit déjà repris (refuserSiDejaRepris) ; seul le recalcul d'un lot
-        // repasse ici sur un crédit existant, pour le réaligner sur son relevé.
+        // Un crédit déjà repris est complété : l'export suivant contient ses utilisations plus récentes.
         CertificatCredit existant = certificatExistant(releve).orElse(null);
 
         // Un crédit sans utilisation est légitime : le crédit est ouvert, rien n'a encore été
@@ -334,6 +438,7 @@ public class ImportArchiveCreditService {
             }
 
             certificat = creerCertificat(releve, entreprise, numero);
+            certificat.setNifArchive(releve.getNif());
             certificat.setDemandeCorrection(demande);
             certificat = certificatRepository.save(certificat);
 
@@ -341,6 +446,10 @@ public class ImportArchiveCreditService {
         } else {
             // Relevé reversé complété : on garde le dossier en place et on l'actualise.
             certificat = existant;
+            if (certificat.getNifArchive() == null) {
+                certificat.setNifArchive(releve.getNif());
+            }
+            deduireLignesNouvelles(releve, certificat);
             transfert = transfertExistantOuCree(releve, certificat);
             rafraichirMontantsDepuisReleve(releve, certificat);
         }
@@ -348,13 +457,10 @@ public class ImportArchiveCreditService {
         // Lignes déjà reprises pour ce crédit. Le libellé seul ne suffit pas : un relevé peut
         // répéter le même libellé sur des opérations distinctes (54 lignes pour 51 libellés sur le
         // relevé de référence). La clé associe donc libellé, date et montant.
+        Entreprise titulaire = certificat.getEntreprise();
         List<UtilisationCredit> enBase = utilisationRepository.findByCertificatCreditId(certificat.getId());
-        Map<String, UtilisationCredit> dejaImportees = new HashMap<>();
-        for (UtilisationCredit u : enBase) {
-            if (u.getOrigineArchiveLibelle() != null) {
-                dejaImportees.putIfAbsent(cleLigneArchive(u.getOrigineArchiveLibelle(), u.getDateDemande(), u.getMontant()), u);
-            }
-        }
+        Map<String, UtilisationCredit> dejaImportees = lignesReprises(enBase);
+        Set<String> nonRevues = new HashSet<>(dejaImportees.keySet());
         // Un crédit utilisé dans l'application garde son historique : le rejeu de la TVA intérieure
         // et du stock ne s'applique qu'à un crédit dont toutes les opérations viennent de l'archive.
         boolean rejouable = enBase.stream().allMatch(u -> u.getOrigineArchiveLibelle() != null);
@@ -371,6 +477,7 @@ public class ImportArchiveCreditService {
         for (int rang = 0; rang < releve.getUtilisations().size(); rang++) {
             UtilisationArchiveDto u = releve.getUtilisations().get(rang);
             String cle = cleLigneArchive(u.getLibelle(), u.getDate(), u.getMontant());
+            nonRevues.remove(cle);
             UtilisationCredit deja = u.getLibelle() != null ? dejaImportees.get(cle) : null;
             if (deja != null) {
                 ignorees++;   // ligne déjà reprise lors d'un versement précédent
@@ -383,18 +490,23 @@ public class ImportArchiveCreditService {
             }
             UtilisationCredit cree;
             if (u.isDouaniere()) {
-                UtilisationDouaniere douaniere = creerUtilisationDouaniere(u, certificat, entreprise, referentiel);
+                UtilisationDouaniere douaniere = creerUtilisationDouaniere(u, certificat, titulaire, referentiel);
                 cree = utilisationRepository.save(douaniere);   // cascade sur les lignes de bulletin
                 lignesTaxe += douaniere.getLignes().size();
                 douanieres++;
             } else {
-                cree = utilisationRepository.save(creerUtilisationInterieure(u, certificat, entreprise));
+                cree = utilisationRepository.save(creerUtilisationInterieure(u, certificat, titulaire));
                 interieures++;
             }
             if (u.getLibelle() != null) {
                 dejaImportees.put(cle, cree);
             }
             parRang.put(rang, cree);
+        }
+
+        if (existant != null && !nonRevues.isEmpty()) {
+            releve.getAnomalies().add(nonRevues.size() + " utilisation(s) reprise(s) d'un fichier précédent ne "
+                    + "figurent plus dans celui-ci : vérifiez si l'ancienne application les a corrigées ou annulées.");
         }
 
         if (releve.getStockTva() != null) {
@@ -407,17 +519,104 @@ public class ImportArchiveCreditService {
             }
         }
 
+        // Numéro de l'archive sans préfixe (02/2026), demande « DC 02/2026 », utilisations « UT 13/02/2026 ».
+        numerotation.numeroterCredit(certificat);
+        numerotation.numeroterUtilisationsDuCredit(certificat);
+
         log.info("Import archive : certificat {} {} pour l'entreprise {} — {} utilisation(s) douanière(s), "
                         + "{} intérieure(s), {} ligne(s) de taxe, {} ligne(s) ignorée(s), par {}",
-                numero, existant == null ? "créé" : "complété", entreprise.getId(),
+                numero, existant == null ? "créé" : "complété", titulaire != null ? titulaire.getId() : "à rattacher",
                 douanieres, interieures, lignesTaxe, ignorees,
                 user != null ? user.getUsername() : "système");
 
-        ImportArchiveResultatDto resultat = construireResultat(releve, certificat, entreprise,
+        ImportArchiveResultatDto resultat = construireResultat(releve, certificat, titulaire,
                 douanieres, interieures, lignesTaxe, autorite, marche, transfert);
         resultat.setCertificatDejaExistant(existant != null);
         resultat.setUtilisationsIgnorees(ignorees);
         return resultat;
+    }
+
+    /** Utilisations d'archive déjà enregistrées, par clé de ligne. */
+    private static Map<String, UtilisationCredit> lignesReprises(List<UtilisationCredit> enBase) {
+        Map<String, UtilisationCredit> lignes = new HashMap<>();
+        for (UtilisationCredit u : enBase) {
+            if (u.getOrigineArchiveLibelle() != null) {
+                lignes.putIfAbsent(cleLigneArchive(u.getOrigineArchiveLibelle(), u.getDateDemande(), u.getMontant()), u);
+            }
+        }
+        return lignes;
+    }
+
+    /**
+     * Un crédit déjà utilisé dans l'application a des soldes que le relevé ne connaît pas : ils ne sont
+     * plus recalculés. Les utilisations que le fichier lui ajoute en sont donc déduites une à une, chacune
+     * sur sa composante (droits, TVA d'importation, TVA intérieure). Dès que ce calcul ne serait pas sûr
+     * — montants du crédit changés, transfert nouveau, solde insuffisant, opération peut-être déjà saisie
+     * ici — l'import de ce crédit s'arrête et le dit, sans rien écrire.
+     */
+    private void deduireLignesNouvelles(ReleveArchiveDto releve, CertificatCredit certificat) {
+        List<UtilisationCredit> enBase = utilisationRepository.findByCertificatCreditId(certificat.getId());
+        List<UtilisationCredit> saisies = enBase.stream().filter(u -> u.getOrigineArchiveLibelle() == null).toList();
+        if (saisies.isEmpty()) {
+            return;
+        }
+        Set<String> connues = lignesReprises(enBase).keySet();
+        List<UtilisationArchiveDto> nouvelles = releve.getUtilisations().stream()
+                .filter(u -> !connues.contains(cleLigneArchive(u.getLibelle(), u.getDate(), u.getMontant())))
+                .toList();
+        if (nouvelles.isEmpty()) {
+            return;
+        }
+        if (change(releve.getCreditDouanier(), certificat.getMontantCordon())
+                || change(releve.getCreditInterieur(), certificat.getMontantTVAInterieure())) {
+            throw nonCompletable(nouvelles.size(), "le montant du crédit n'est plus le même");
+        }
+        if (transfertCreditRepository.findByCertificatCreditId(certificat.getId()).isEmpty()
+                ? valeurOuZero(releve.getTransfertCredit()).signum() != 0
+                        || valeurOuZero(releve.getTotalTransfertSortant()).signum() != 0
+                : releve.getTransfertCredit() == null || releve.getTransfertCredit().signum() == 0) {
+            throw nonCompletable(nouvelles.size(), "le transfert du fichier n'est pas celui de l'application");
+        }
+        BigDecimal droits = BigDecimal.ZERO;
+        BigDecimal tvaImportation = BigDecimal.ZERO;
+        BigDecimal interieur = BigDecimal.ZERO;
+        boolean ventile = releve.getSoldeTvaImportationCalcule() != null;
+        for (UtilisationArchiveDto u : nouvelles) {
+            BigDecimal montant = valeurOuZero(u.getMontant());
+            if (saisies.stream().anyMatch(d -> d.getMontant() != null && d.getMontant().compareTo(montant) == 0
+                    && d.getStatut() != StatutUtilisation.REJETEE)) {
+                throw nonCompletable(nouvelles.size(), "« " + u.getLibelle() + " » a le même montant qu'une utilisation "
+                        + "saisie dans l'application, c'est peut-être la même");
+            }
+            if (u.isDouaniere()) {
+                BigDecimal tva = ventile ? valeurOuZero(valeurTaxe(u, "TVA")) : BigDecimal.ZERO;
+                tvaImportation = tvaImportation.add(tva);
+                droits = droits.add(montant.subtract(tva));
+            } else {
+                interieur = interieur.add(montant);
+            }
+        }
+        BigDecimal soldeDroits = valeurOuZero(certificat.getSoldeCordon()).subtract(droits);
+        BigDecimal soldeTvaImportation = valeurOuZero(certificat.getTvaImportationDouane()).subtract(tvaImportation);
+        BigDecimal soldeInterieur = valeurOuZero(certificat.getSoldeTVA()).subtract(interieur);
+        if (soldeDroits.signum() < 0 || soldeTvaImportation.signum() < 0 || soldeInterieur.signum() < 0) {
+            throw nonCompletable(nouvelles.size(), "le solde restant dans l'application ne les couvre pas");
+        }
+        certificat.setSoldeCordon(soldeDroits);
+        certificat.setTvaImportationDouane(soldeTvaImportation);
+        certificat.setSoldeTVA(soldeInterieur);
+        releve.getAnomalies().add(nouvelles.size() + " utilisation(s) de l'ancienne application déduite(s) du solde de "
+                + "l'application, qui tient aussi compte des utilisations saisies ici.");
+    }
+
+    private static boolean change(BigDecimal duFichier, BigDecimal enBase) {
+        return duFichier != null && enBase != null && duFichier.compareTo(enBase) != 0;
+    }
+
+    private static ApiException nonCompletable(int nouvelles, String raison) {
+        return ApiException.conflict(ApiErrorCode.CONFLICT, "Ce crédit est déjà utilisé dans l'application, et le "
+                + "fichier lui ajoute " + nouvelles + " utilisation(s), mais " + raison + " : rien n'a été modifié. "
+                + "Saisissez-les dans l'application, ou supprimez le crédit repris pour le réimporter.");
     }
 
     /**
@@ -537,14 +736,13 @@ public class ImportArchiveCreditService {
         }
 
         if (consommeHorsArchive) {
-            releve.getAnomalies().add("Le crédit a déjà été utilisé dans l'application : les soldes "
-                    + "recalculés depuis le relevé n'ont pas été réappliqués, pour ne pas effacer ces "
-                    + "utilisations. Vérifiez la concordance des soldes.");
+            releve.getAnomalies().add("Le crédit a déjà été utilisé dans l'application : ses soldes, qui tiennent "
+                    + "compte de ces utilisations, sont gardés et peuvent différer de ceux du fichier.");
             appliquerComposantes(releve, certificat, false);
         } else {
             appliquerComposantes(releve, certificat, true);
+            certificat.setStatut(statutSelonSoldes(certificat));
         }
-        certificat.setStatut(statutSelonSoldes(certificat));
         certificatRepository.save(certificat);
         normaliserUtilisationsArchive(certificat.getId());
     }
@@ -663,6 +861,7 @@ public class ImportArchiveCreditService {
                     "Le marché « " + marche.getNumeroMarche() + " » est déjà rattaché à un autre dossier.");
         }
         marche.setDemandeCorrection(demande);
+        demande.setMarche(marche);
         if (marche.getConvention() == null) {
             marche.setConvention(convention);
         }
@@ -809,8 +1008,8 @@ public class ImportArchiveCreditService {
         resultat.setCertificatNumero(certificat.getNumero());
         resultat.setCertificatReference(certificat.getReference());
         resultat.setCertificatStatut(certificat.getStatut().name());
-        resultat.setEntrepriseId(entreprise.getId());
-        resultat.setEntrepriseRaisonSociale(entreprise.getRaisonSociale());
+        resultat.setEntrepriseId(entreprise != null ? entreprise.getId() : null);
+        resultat.setEntrepriseRaisonSociale(entreprise != null ? entreprise.getRaisonSociale() : null);
         if (certificat.getDemandeCorrection() != null) {
             resultat.setDemandeCorrectionId(certificat.getDemandeCorrection().getId());
             resultat.setDemandeCorrectionNumero(certificat.getDemandeCorrection().getNumero());

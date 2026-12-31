@@ -486,6 +486,7 @@ public class ConventionService {
         if (statut == StatutConvention.ANNULEE && convention.getStatut() == StatutConvention.VALIDE) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Annulation impossible: la convention est déjà validée");
         }
+        assertDecisionPossible(convention, statut, motifRejet);
         convention.setStatut(statut);
         if (statut == StatutConvention.VALIDE || statut == StatutConvention.REJETE || statut == StatutConvention.ANNULEE) {
             convention.setValideParUserId(userId);
@@ -497,6 +498,66 @@ public class ConventionService {
         auditService.log(AuditAction.UPDATE, "Convention", String.valueOf(id), result);
         notifyConvention(convention, statut, motifRejet, userId);
         return result;
+    }
+
+    /**
+     * Une décision sur une convention ne se prend qu'une fois, et avec le droit qui lui correspond.
+     *
+     * <ul>
+     *   <li>Seule une convention en attente peut être validée, rejetée ou annulée : une convention
+     *       rejetée ne repasse plus « Validée » (recette du 18 décembre, R43).</li>
+     *   <li>Valider exige {@code convention.validate}, rejeter exige {@code convention.reject} : la
+     *       route est ouverte aux deux droits, le geste doit correspondre au sien.</li>
+     *   <li>Un rejet porte un motif, que l'autorité lira sur sa convention.</li>
+     * </ul>
+     *
+     * <p>Le contrôle des droits ne joue que sous une authentification : les traitements internes
+     * (migrations, imports) appellent ce service sans utilisateur.
+     */
+    private void assertDecisionPossible(Convention convention, StatutConvention cible, String motif) {
+        if (cible == StatutConvention.EN_ATTENTE) {
+            throw ApiException.badRequest(ApiErrorCode.WORKFLOW_TRANSITION_INVALID,
+                    "Une convention ne peut pas être remise en attente.");
+        }
+        if (convention.getStatut() != StatutConvention.EN_ATTENTE) {
+            throw ApiException.conflict(ApiErrorCode.WORKFLOW_TRANSITION_INVALID,
+                    "Cette convention a déjà fait l'objet d'une décision (" + libelle(convention.getStatut())
+                            + ") : elle ne peut plus être " + libelleGeste(cible) + ".");
+        }
+        if (cible == StatutConvention.REJETE && (motif == null || motif.isBlank())) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Le motif du rejet est obligatoire.");
+        }
+        if (mr.gov.finances.sgci.security.ActeurCourant.lire().userId() == null) {
+            return;
+        }
+        String droit = switch (cible) {
+            case VALIDE -> "convention.validate";
+            case REJETE -> "convention.reject";
+            default -> null;
+        };
+        if (droit != null && !mr.gov.finances.sgci.security.DroitsCourants.possede(droit)) {
+            throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED,
+                    "Vous n'avez pas le droit de " + (cible == StatutConvention.VALIDE ? "valider" : "rejeter")
+                            + " une convention.");
+        }
+    }
+
+    private static String libelle(StatutConvention s) {
+        return switch (s) {
+            case EN_ATTENTE -> "en attente";
+            case VALIDE -> "validée";
+            case REJETE -> "rejetée";
+            case ANNULEE -> "annulée";
+        };
+    }
+
+    private static String libelleGeste(StatutConvention cible) {
+        return switch (cible) {
+            case VALIDE -> "validée";
+            case REJETE -> "rejetée";
+            case ANNULEE -> "annulée";
+            case EN_ATTENTE -> "remise en attente";
+        };
     }
 
     /**

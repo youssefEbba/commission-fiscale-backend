@@ -7,8 +7,9 @@ import org.springframework.stereotype.Component;
  * Le circuit « Trésor » s'applique-t-il aux nouveaux dépôts ?
  *
  * <p>Notes du client de décembre 2026 : le Trésor (DGTCP) instruit seul le certificat de crédit
- * d'impôt et son utilisation, les autres membres sont notifiés et le Président signe. Le marqueur est
- * posé sur un dossier quand il quitte le brouillon ; les dossiers déjà déposés gardent l'ancien
+ * d'impôt, les autres membres sont notifiés et le Président signe. Pour l'utilisation, la note
+ * de service du 23 décembre 2026 ajoute la validation du bulletin par la Douane et le visa de la DGI
+ * sur la TVA intérieure. Le marqueur est posé sur un dossier quand il quitte le brouillon ; les dossiers déjà déposés gardent l'ancien
  * circuit jusqu'à leur terme.
  *
  * <p>{@code sgci.circuit-tresor.actif} (vrai par défaut) permet de suspendre le nouveau circuit sans

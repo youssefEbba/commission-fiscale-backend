@@ -328,7 +328,7 @@ class RejetWorkflowsIT {
 
         LoginResult dgd = login("dgd", "123456");
         ResponseEntity<Map> rejet = restTemplate.exchange(
-                baseUrl() + "/api/utilisations-credit/" + utilId + "/statut?statut=REJETEE",
+                baseUrl() + "/api/utilisations-credit/" + utilId + "/statut?statut=REJETEE&motif=Dossier non conforme",
                 HttpMethod.PATCH,
                 bearer(dgd.token()),
                 Map.class

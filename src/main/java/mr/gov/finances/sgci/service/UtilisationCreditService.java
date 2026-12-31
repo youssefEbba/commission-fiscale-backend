@@ -97,6 +97,14 @@ public class UtilisationCreditService {
         return dgd.transmettreAuPresident(id, certificatASigner, user);
     }
 
+    public UtilisationCreditDto validerBulletinDgd(Long id, String motif, AuthenticatedUser user) {
+        return dgd.validerBulletinDgd(id, motif, user);
+    }
+
+    public UtilisationCreditDto viserLiquidationDgi(Long id, String motif, AuthenticatedUser user) {
+        return tva.viserLiquidationDgi(id, motif, user);
+    }
+
     public UtilisationCreditDto demanderCorrectionDgd(Long id, String motif, AuthenticatedUser user) {
         return dgd.demanderCorrectionDgd(id, motif, user);
     }
@@ -153,6 +161,10 @@ public class UtilisationCreditService {
 
     public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, AuthenticatedUser user) {
         return certificat.updateStatut(id, statut, user);
+    }
+
+    public UtilisationCreditDto updateStatut(Long id, StatutUtilisation statut, String motif, AuthenticatedUser user) {
+        return certificat.updateStatut(id, statut, motif, user);
     }
 
     public List<QuittanceTresorDto> getQuittances(Long utilisationId, AuthenticatedUser user) {

@@ -116,7 +116,7 @@ class PresidentCrudReferentielsIT {
                 .build());
         assertThat(creee.getId()).isNotNull();
 
-        assertThat(entrepriseController.getAll())
+        assertThat(entrepriseController.getAll(null))
                 .extracting(EntrepriseDto::getId)
                 .contains(creee.getId());
         // Le contrôle de périmètre court-circuite sur « entreprise.list » : sans cette permission,
@@ -131,7 +131,7 @@ class PresidentCrudReferentielsIT {
 
         Long id = creee.getId();
         assertThatCode(() -> entrepriseController.delete(id)).doesNotThrowAnyException();
-        assertThat(entrepriseController.getAll())
+        assertThat(entrepriseController.getAll(null))
                 .extracting(EntrepriseDto::getId)
                 .doesNotContain(id);
     }
@@ -199,7 +199,7 @@ class PresidentCrudReferentielsIT {
         }
 
         authentifier("entreprise", Role.ENTREPRISE);
-        assertThatCode(() -> entrepriseController.getAll()).doesNotThrowAnyException();
+        assertThatCode(() -> entrepriseController.getAll(null)).doesNotThrowAnyException();
     }
 
     // ── utilitaires ────────────────────────────────────────────────────────────────────────────

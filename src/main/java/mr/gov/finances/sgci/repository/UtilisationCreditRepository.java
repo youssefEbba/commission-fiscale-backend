@@ -14,6 +14,24 @@ import java.util.List;
 @Repository
 public interface UtilisationCreditRepository extends JpaRepository<UtilisationCredit, Long> {
 
+    /** Plus grand rang déjà donné dans un crédit ({@code UT n/…}). */
+    @Query("select max(u.rangCredit) from UtilisationCredit u where u.certificatCredit.id = :certificatId")
+    Integer maxRangCredit(@org.springframework.data.repository.query.Param("certificatId") Long certificatId);
+
+    boolean existsByReference(String reference);
+
+    /** Circuit « Trésor », douane : les dossiers dont le bulletin attend la Douane au-delà de son échéance. */
+    @Query("select u.id from UtilisationDouaniere u where u.circuitTresor = true and u.statut in :attente "
+            + "and u.dateLimiteValidationDgd <= :maintenant order by u.id")
+    List<Long> findIdsBulletinsEchus(@Param("attente") Collection<StatutUtilisation> attente,
+                                     @Param("maintenant") java.time.Instant maintenant);
+
+    /** Les mêmes, déposés avant que la règle existe : aucune échéance n'est enregistrée. */
+    @Query("select u from UtilisationDouaniere u where u.circuitTresor = true and u.statut in :attente "
+            + "and u.dateLimiteValidationDgd is null order by u.id")
+    List<mr.gov.finances.sgci.domain.entity.UtilisationDouaniere> findBulletinsSansEcheance(
+            @Param("attente") Collection<StatutUtilisation> attente);
+
     /** Résolution d'un certificat d'utilisation par son numéro ({@code CU-007/2026}). */
     java.util.Optional<UtilisationCredit> findByNumeroCertificatUtilisation(String numeroCertificatUtilisation);
 

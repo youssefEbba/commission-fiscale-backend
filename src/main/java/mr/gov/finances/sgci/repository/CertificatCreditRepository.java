@@ -18,7 +18,23 @@ public interface CertificatCreditRepository extends JpaRepository<CertificatCred
     Optional<CertificatCredit> findByNumero(String numero);
     Optional<CertificatCredit> findByReference(String reference);
     Optional<CertificatCredit> findFirstByReferenceIgnoreCase(String reference);
+    /** Crédit retrouvé par la référence de son dépôt, remplacée depuis par le numéro du crédit. */
+    Optional<CertificatCredit> findFirstByReferenceDepotIgnoreCase(String referenceDepot);
+    boolean existsByReference(String reference);
+
+    /** Références et numéros qui se terminent par l'année donnée (« /2026 »), pour la numérotation des crédits. */
+    @Query("select c.reference from CertificatCredit c where c.reference like :suffixe")
+    List<String> referencesFinissantPar(@Param("suffixe") String suffixe);
+
+    @Query("select c.numero from CertificatCredit c where c.numero like :suffixe")
+    List<String> numerosFinissantPar(@Param("suffixe") String suffixe);
     boolean existsByNumero(String numero);
+
+    /** Crédits repris de l'ancienne application (« ARCHIVE- »). */
+    List<CertificatCredit> findByNumeroStartingWith(String prefixe);
+
+    /** Crédits repris encore sans entreprise, avec le NIF de leur relevé. */
+    List<CertificatCredit> findByEntrepriseIsNullAndNifArchiveIsNotNull();
     boolean existsByDemandeCorrectionId(Long demandeCorrectionId);
     Optional<CertificatCredit> findFirstByDemandeCorrectionId(Long demandeCorrectionId);
 
@@ -35,6 +51,10 @@ public interface CertificatCreditRepository extends JpaRepository<CertificatCred
     List<CertificatCredit> findByStatutInOrderByDateEmissionDescIdDesc(Collection<StatutCertificat> statuts);
 
     List<CertificatCredit> findByEntrepriseIdOrderByDateEmissionDescIdDesc(Long entrepriseId);
+
+    /** Un crédit, ouvert ou en cours de mise en place, né d'une demande de ce marché. */
+    @Query("select count(c) > 0 from CertificatCredit c where c.demandeCorrection.marche.id = :marcheId and c.statut <> mr.gov.finances.sgci.domain.enums.StatutCertificat.ANNULE")
+    boolean existsCreditActifSurMarche(@org.springframework.data.repository.query.Param("marcheId") Long marcheId);
 
     List<CertificatCredit> findAllByOrderByDateEmissionDescIdDesc();
 

@@ -24,7 +24,9 @@ import java.util.regex.Pattern;
 /**
  * Authentification WebSocket alignée sur le REST : JWT sur la trame STOMP {@code CONNECT}
  * (en-têtes {@code Authorization: Bearer …} ou {@code token: …}), même règle compte actif que le filtre HTTP.
- * Limite l’abonnement {@code /topic/notifications/user/{id}} au seul utilisateur {@code id}.
+ * Seul abonnement permis : {@code /topic/notifications/user/{id}} de l'utilisateur lui-même. Le courtier
+ * accepte les jokers ({@code /topic/**}) : tout ce qui n'est pas exactement son canal est refusé. Le client
+ * n'envoie rien non plus, sans quoi il pourrait diffuser de fausses notifications.
  */
 @Component
 @RequiredArgsConstructor
@@ -42,7 +44,11 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
             return message;
         }
 
-        if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+        if (StompCommand.SEND.equals(accessor.getCommand())) {
+            throw new StompAuthException("WebSocket: envoi non permis");
+        }
+
+        if (StompCommand.CONNECT.equals(accessor.getCommand()) || StompCommand.STOMP.equals(accessor.getCommand())) {
             String token = extractBearer(accessor);
             if (token == null || !jwtService.isTokenValid(token)) {
                 throw new StompAuthException("WebSocket: JWT manquant, expiré ou invalide (CONNECT avec Authorization: Bearer ou en-tête token)");
@@ -54,6 +60,9 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
                 Utilisateur account = utilisateurRepository.findById(userId).orElse(null);
                 if (account == null || Boolean.FALSE.equals(account.getActif())) {
                     throw new StompAuthException("WebSocket: compte désactivé ou introuvable");
+                }
+                if (jwtService.extractVersionSessions(token) != account.versionSessionsCourante()) {
+                    throw new StompAuthException("WebSocket: session expirée");
                 }
             }
             Principal principal = new StompUserPrincipal(userId, username, role);
@@ -67,14 +76,9 @@ public class StompJwtChannelInterceptor implements ChannelInterceptor {
                 throw new StompAuthException("WebSocket: authentification requise pour s'abonner");
             }
             String dest = accessor.getDestination();
-            if (dest != null) {
-                Matcher m = USER_NOTIFICATION_TOPIC.matcher(dest);
-                if (m.matches()) {
-                    long wanted = Long.parseLong(m.group(1));
-                    if (sup.getUserId() != wanted) {
-                        throw new StompAuthException("WebSocket: abonnement refusé à ce canal notifications");
-                    }
-                }
+            Matcher m = USER_NOTIFICATION_TOPIC.matcher(dest == null ? "" : dest);
+            if (!m.matches() || !m.group(1).equals(String.valueOf(sup.getUserId()))) {
+                throw new StompAuthException("WebSocket: abonnement refusé à ce canal");
             }
         }
 

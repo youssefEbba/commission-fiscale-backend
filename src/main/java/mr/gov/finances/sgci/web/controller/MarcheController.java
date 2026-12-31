@@ -117,6 +117,13 @@ public class MarcheController {
         return service.update(id, request, user);
     }
 
+    /** Annulation d'un marché : seul le statut change (recette, R41). */
+    @PostMapping("/{id}/annulation")
+    @PreAuthorize("hasAuthority('marche.manage')")
+    public MarcheDto annuler(@PathVariable Long id, @AuthenticationPrincipal AuthenticatedUser user) {
+        return service.annuler(id, user);
+    }
+
     @GetMapping("/{id}/documents")
     @PreAuthorize("hasAnyAuthority('marche.manage', 'marche.view')")
     public List<DocumentMarcheDto> getDocuments(@PathVariable Long id,

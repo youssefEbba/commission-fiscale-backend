@@ -22,7 +22,7 @@ public class DossierGed {
     private String reference;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "entreprise_id", nullable = false)
+    @JoinColumn(name = "entreprise_id")   // vide tant que le crédit repris n'a pas d'entreprise
     private Entreprise entreprise;
 
     @OneToOne(fetch = FetchType.LAZY)

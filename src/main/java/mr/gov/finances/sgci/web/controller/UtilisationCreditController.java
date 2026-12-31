@@ -107,9 +107,10 @@ public class UtilisationCreditController {
     public UtilisationCreditDto updateStatut(
             @PathVariable Long id,
             @RequestParam StatutUtilisation statut,
+            @RequestParam(required = false) String motif,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return service.updateStatut(id, statut, user);
+        return service.updateStatut(id, statut, motif, user);
     }
 
     @PostMapping("/{id}/apurement-tva")
@@ -184,6 +185,36 @@ public class UtilisationCreditController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) throws IOException {
         return service.transmettreAuPresident(id, file, user);
+    }
+
+    /**
+     * Circuit « Trésor », douane : la Douane valide le bulletin de liquidation, dans les 48 heures du
+     * dépôt ; passé ce délai le système valide. Corps facultatif {@code {"motif": "..."}}, obligatoire
+     * quand l'administrateur agit à la place de la Douane. Statut résultant : EN_VERIFICATION.
+     */
+    @PostMapping("/{id}/validation-dgd")
+    @PreAuthorize("hasAnyAuthority('utilisation.douane.dgd.quittance.visa', 'utilisation.admin_override')")
+    public UtilisationCreditDto validerBulletinDgd(
+            @PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return service.validerBulletinDgd(id, body != null ? body.get("motif") : null, user);
+    }
+
+    /**
+     * Circuit « Trésor », TVA intérieure : la DGI vise la liquidation validée par la DGTCP, avant la
+     * quittance et l'apurement. Corps facultatif {@code {"motif": "..."}}, obligatoire pour
+     * l'administrateur. Statut résultant : VISE.
+     */
+    @PostMapping("/{id}/visa-dgi")
+    @PreAuthorize("hasAnyAuthority('utilisation.interieur.dgi.decision', 'utilisation.admin_override')")
+    public UtilisationCreditDto viserLiquidationDgi(
+            @PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return service.viserLiquidationDgi(id, body != null ? body.get("motif") : null, user);
     }
 
     /**

@@ -29,6 +29,14 @@ public class CertificatCredit {
     @Column(unique = true)
     private String reference;
 
+    /**
+     * Référence donnée au dépôt, gardée quand le dossier reçoit le numéro de son crédit
+     * ({@code 52/2026}) : les pièces produites avant (reçu de dépôt, lettre d'adoption, certificat à
+     * signer) la portent encore. {@code null} tant que la référence n'a pas changé.
+     */
+    @Column(name = "reference_depot", length = 64)
+    private String referenceDepot;
+
     private Instant dateEmission;
 
     /**
@@ -127,9 +135,18 @@ public class CertificatCredit {
         return Boolean.TRUE.equals(circuitTresor);
     }
 
+    /**
+     * Titulaire du crédit. Vide seulement pour un crédit repris de l'ancienne application dont le NIF
+     * n'est pas encore celui d'une entreprise enregistrée : le crédit se consulte, mais aucune
+     * utilisation ne s'y dépose avant le rattachement ({@code RattachementArchiveService}).
+     */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "entreprise_id", nullable = false)
+    @JoinColumn(name = "entreprise_id")
     private Entreprise entreprise;
+
+    /** NIF lu dans le relevé de l'ancienne application : il rattache l'entreprise quand elle s'inscrit. */
+    @Column(name = "nif_archive", length = 32)
+    private String nifArchive;
 
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "lettre_correction_id")

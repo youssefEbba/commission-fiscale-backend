@@ -28,6 +28,8 @@ public class GroupementService {
     private final EntrepriseRepository entrepriseRepository;
     private final DemandeCorrectionRepository demandeCorrectionRepository;
     private final AuditService auditService;
+    private final mr.gov.finances.sgci.repository.UtilisateurRepository utilisateurRepository;
+    private final mr.gov.finances.sgci.security.EffectiveIdentityService effectiveIdentityService;
 
     @Transactional(readOnly = true)
     public List<GroupementDto> findAll(Boolean actifsSeulement) {
@@ -42,6 +44,46 @@ public class GroupementService {
         Groupement g = groupementRepository.findByIdWithMembres(id)
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Groupement non trouvé: " + id));
         return toDto(g);
+    }
+
+    /**
+     * Une entreprise ne voit que les groupements dont elle est membre : la liste complète lui
+     * montrait ceux des autres, avec leurs membres et leurs NIF (recette, R29).
+     */
+    @Transactional(readOnly = true)
+    public List<GroupementDto> findAll(Boolean actifsSeulement, mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        Long entrepriseId = entrepriseDe(user);
+        if (entrepriseId == null) {
+            return estEntreprise(user) ? List.of() : findAll(actifsSeulement);
+        }
+        return findAll(actifsSeulement).stream()
+                .filter(g -> g.getMembreIds() != null && g.getMembreIds().contains(entrepriseId))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public GroupementDto findById(Long id, mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        GroupementDto g = findById(id);
+        if (estEntreprise(user)) {
+            Long entrepriseId = entrepriseDe(user);
+            if (entrepriseId == null || g.getMembreIds() == null || !g.getMembreIds().contains(entrepriseId)) {
+                throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED, "Accès refusé : groupement hors périmètre");
+            }
+        }
+        return g;
+    }
+
+    private static boolean estEntreprise(mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        return user != null && (user.getRole() == mr.gov.finances.sgci.domain.enums.Role.ENTREPRISE
+                || user.getRole() == mr.gov.finances.sgci.domain.enums.Role.SOUS_TRAITANT);
+    }
+
+    private Long entrepriseDe(mr.gov.finances.sgci.security.AuthenticatedUser user) {
+        if (!estEntreprise(user)) {
+            return null;
+        }
+        return effectiveIdentityService.resolveEntrepriseId(
+                user, utilisateurRepository.findById(user.getUserId()).orElse(null));
     }
 
     @Transactional

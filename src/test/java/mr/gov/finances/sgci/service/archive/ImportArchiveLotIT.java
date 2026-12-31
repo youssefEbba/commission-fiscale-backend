@@ -105,8 +105,10 @@ class ImportArchiveLotIT {
         assertThat(connu.getStatut()).isEqualTo("PRET");
 
         CreditDto inconnu = lot.getCredits().get(1);
-        assertThat(inconnu.getManquants()).containsExactly("ENTREPRISE", "AUTORITE", "CONVENTION");
-        assertThat(inconnu.getStatut()).isEqualTo("A_COMPLETER");
+        // Ce que le fichier ne dit pas se rattache plus tard : le crédit est prêt quand même (27/12/2026).
+        assertThat(inconnu.getManquants()).isEmpty();
+        assertThat(inconnu.getEntitesManquantes()).containsExactly("ENTREPRISE", "AUTORITE", "CONVENTION", "MARCHE");
+        assertThat(inconnu.getStatut()).isEqualTo("PRET");
         assertThat(lot.getCredits().get(2).getManquants()).contains("ANOMALIES");
         assertThat(lot.getNifsSansEntreprise()).as("deux crédits, un seul NIF").isEqualTo(1);
 
@@ -243,7 +245,7 @@ class ImportArchiveLotIT {
     }
 
     @Test
-    void unCreditDejaReprisEstRefuse() {
+    void unCreditDejaReprisEstCompleteSansRienDoubler() {
         String numero = "T" + n + "/2023";
         LotDto premier = service.analyser(new ExportPeriodeFixture()
                 .bloc(ExportPeriodeFixture.avecTransfert(n, numero, "0349/T/038/CPMP/AC" + n + "/2022 DU 03/09/2022"))
@@ -265,12 +267,12 @@ class ImportArchiveLotIT {
 
         ImportResultatDto resultat = service.importer(second.getId(), List.of(repris.getId()), ADMIN);
 
-        // La référence ARCHIVE-<N° Credit> existe déjà : l'import est refusé, rien n'est écrit.
-        assertThat(resultat.getImportes()).isZero();
-        assertThat(resultat.getErreurs()).isEqualTo(1);
-        CreditDto refuse = credit(service.detail(second.getId()), repris.getId());
-        assertThat(refuse.getStatut()).isEqualTo("ERREUR");
-        assertThat(refuse.getMessageErreur()).contains("déjà été repris (ARCHIVE-" + numero + ")");
+        // Même crédit, mêmes utilisations : rien n'est doublé.
+        assertThat(resultat.getImportes()).isEqualTo(1);
+        assertThat(resultat.getErreurs()).isZero();
+        CreditDto complete = credit(service.detail(second.getId()), repris.getId());
+        assertThat(complete.getStatut()).isEqualTo("IMPORTE");
+        assertThat(complete.getCertificatId()).isEqualTo(certificatId);
         assertThat(utilisationRepository.findByCertificatCreditId(certificatId)).hasSize(utilisationsAvant);
     }
 
@@ -291,7 +293,8 @@ class ImportArchiveLotIT {
         assertThat(c.getRaisonSocialeDgi()).isEqualTo("SOCIETE DGI " + n);
         assertThat(c.getNomCommercialDgi()).isEqualTo("SDGI");
         assertThat(lot.getNifsAInterrogerDgi()).isZero();
-        assertThat(c.getManquants()).contains("NUMERO", "DATE", "ENTREPRISE");
+        assertThat(c.getManquants()).containsExactly("NUMERO", "DATE");
+        assertThat(c.getEntitesManquantes()).contains("ENTREPRISE");
 
         lot = service.affecter(lot.getId(), AffectationRequest.builder().creditIds(List.of(c.getId()))
                 .numeroCredit("M" + n + "/2023").dateCredit(LocalDate.of(2023, 5, 2)).entrepriseId(titulaire.getId()).build());

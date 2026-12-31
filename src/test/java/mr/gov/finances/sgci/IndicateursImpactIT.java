@@ -51,6 +51,8 @@ class IndicateursImpactIT {
     @Autowired private HistoriqueStatutRepository historiqueRepository;
     @Autowired private UtilisateurRepository utilisateurRepository;
 
+    @Autowired private mr.gov.finances.sgci.repository.AutoriteContractanteRepository autoriteRepository;
+
     private Entreprise titulaire;
     private AuthenticatedUser president;
 
@@ -62,6 +64,22 @@ class IndicateursImpactIT {
                 .build());
         Utilisateur u = utilisateurRepository.findByUsername("president").orElseThrow();
         president = new AuthenticatedUser(u.getId(), u.getUsername(), Role.PRESIDENT);
+    }
+
+    /** L'écran plantait pour une autorité contractante et ses délégués (27/12/2026). */
+    @Test
+    @Transactional
+    void lEcranSOuvrePourChaquePerimetre() {
+        mr.gov.finances.sgci.domain.entity.AutoriteContractante autorite = autoriteRepository.findAll().get(0);
+        for (Role role : java.util.List.of(Role.AUTORITE_CONTRACTANTE, Role.AUTORITE_UPM, Role.AUTORITE_UEP, Role.ENTREPRISE)) {
+            Utilisateur.UtilisateurBuilder compte = Utilisateur.builder().username("impact-" + role + System.nanoTime())
+                    .passwordHash("x").role(role).actif(true);
+            Utilisateur u = utilisateurRepository.save(role == Role.ENTREPRISE
+                    ? compte.entreprise(titulaire).build() : compte.autoriteContractante(autorite).build());
+            AuthenticatedUser user = new AuthenticatedUser(u.getId(), u.getUsername(), role);
+            assertThat(service.indicateurs(user, null, null, null, null)).as(role.name()).isNotNull();
+            assertThat(dossierService.assembler(user, null, null, null, null, null)).as(role.name()).isNotNull();
+        }
     }
 
     @Test

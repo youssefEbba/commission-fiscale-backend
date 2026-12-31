@@ -25,6 +25,7 @@ public class ClotureCreditDto {
     private Instant dateCloture;
 
     private MotifCloture motif;
+    private String precisionMotif;
 
     private TypeOperationCloture typeOperation;
 

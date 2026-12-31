@@ -151,17 +151,20 @@ class EtapesUtilisationTest {
     }
 
     @Test
-    void leCircuitTresor_nAttendLaDouaneQueSurDemandeEtJamaisLaDgi() {
-        // Notes du client : la DGTCP instruit seule ; la Douane ne corrige que si le Trésor le lui
-        // demande, et la DGI est seulement informée.
+    void leCircuitTresor_attendLaDouanePuisLeTresor_etLeVisaDeLaDgi() {
+        // Note de service du 23/12/2026 : la Douane valide le bulletin avant le Trésor (P5), la DGI
+        // vise la liquidation de TVA avant l'apurement (P6).
         assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGD, true))
-                .containsExactly(StatutUtilisation.EN_CORRECTION_DGD);
+                .containsExactlyInAnyOrder(StatutUtilisation.DEMANDEE, StatutUtilisation.A_RECONTROLER,
+                        StatutUtilisation.EN_CORRECTION_DGD);
         assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.TVA_INTERIEURE, Role.DGI, true))
-                .isEmpty();
+                .containsExactly(StatutUtilisation.VALIDEE);
         assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGTCP, true))
-                .contains(StatutUtilisation.DEMANDEE, StatutUtilisation.EN_VERIFICATION);
+                .contains(StatutUtilisation.EN_VERIFICATION)
+                .doesNotContain(StatutUtilisation.DEMANDEE, StatutUtilisation.A_RECONTROLER);
         assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.TVA_INTERIEURE, Role.DGTCP, true))
-                .contains(StatutUtilisation.VALIDEE);
+                .contains(StatutUtilisation.VISE)
+                .doesNotContain(StatutUtilisation.VALIDEE);
         // L'ancien circuit est intact.
         assertThat(EtapesUtilisation.statutsAttendantLeRole(TypeUtilisation.DOUANIER, Role.DGD))
                 .contains(StatutUtilisation.DEMANDEE)

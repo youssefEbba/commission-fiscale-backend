@@ -76,12 +76,12 @@ public class ReportingPredicates {
             sb.append(" and ").append(alias).append(".entreprise.id = :scopeEnt");
         }
         if (scope.autoriteContractanteId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d where d = ")
-                    .append(alias).append(".demandeCorrection and d.autoriteContractante.id = :scopeAc)");
+            sb.append(" and exists (select 1 from DemandeCorrection dperim where dperim = ")
+                    .append(alias).append(".demandeCorrection and dperim.autoriteContractante.id = :scopeAc)");
         }
         if (scope.delegueUserId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d join d.marche m join m.delegues md ")
-                    .append("where d = ").append(alias).append(".demandeCorrection ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim join dperim.marche m join m.delegues md ")
+                    .append("where dperim = ").append(alias).append(".demandeCorrection ")
                     .append("and md.delegue.id = :scopeDelegue)");
         }
         if (scope.perimetreVide()) {
@@ -102,13 +102,13 @@ public class ReportingPredicates {
             sb.append(" and ").append(alias).append(".entreprise.id = :scopeEnt");
         }
         if (scope.autoriteContractanteId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d where d = ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim where dperim = ")
                     .append(alias).append(".certificatCredit.demandeCorrection ")
-                    .append("and d.autoriteContractante.id = :scopeAc)");
+                    .append("and dperim.autoriteContractante.id = :scopeAc)");
         }
         if (scope.delegueUserId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d join d.marche m join m.delegues md ")
-                    .append("where d = ").append(alias).append(".certificatCredit.demandeCorrection ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim join dperim.marche m join m.delegues md ")
+                    .append("where dperim = ").append(alias).append(".certificatCredit.demandeCorrection ")
                     .append("and md.delegue.id = :scopeDelegue)");
         }
         if (scope.perimetreVide()) {
@@ -127,12 +127,12 @@ public class ReportingPredicates {
                     .append(" and ax.id = :scopeAc))");
         }
         if (scope.entrepriseId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d where d.convention = ")
-                    .append(alias).append(" and d.entreprise.id = :scopeEnt)");
+            sb.append(" and exists (select 1 from DemandeCorrection dperim where dperim.convention = ")
+                    .append(alias).append(" and dperim.entreprise.id = :scopeEnt)");
         }
         if (scope.delegueUserId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d join d.marche m join m.delegues md ")
-                    .append("where d.convention = ").append(alias)
+            sb.append(" and exists (select 1 from DemandeCorrection dperim join dperim.marche m join m.delegues md ")
+                    .append("where dperim.convention = ").append(alias)
                     .append(" and md.delegue.id = :scopeDelegue)");
         }
         if (scope.perimetreVide()) {
@@ -148,12 +148,12 @@ public class ReportingPredicates {
             sb.append(" and ").append(alias).append(".autoriteContractante.id = :scopeAc");
         }
         if (scope.entrepriseId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d where d.convention = ")
-                    .append(alias).append(".convention and d.entreprise.id = :scopeEnt)");
+            sb.append(" and exists (select 1 from DemandeCorrection dperim where dperim.convention = ")
+                    .append(alias).append(".convention and dperim.entreprise.id = :scopeEnt)");
         }
         if (scope.delegueUserId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d join d.marche m join m.delegues md ")
-                    .append("where d.convention = ").append(alias).append(".convention ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim join dperim.marche m join m.delegues md ")
+                    .append("where dperim.convention = ").append(alias).append(".convention ")
                     .append("and md.delegue.id = :scopeDelegue)");
         }
         if (scope.perimetreVide()) {
@@ -175,13 +175,13 @@ public class ReportingPredicates {
             sb.append(" and ").append(alias).append(".certificatCredit.entreprise.id = :scopeEnt");
         }
         if (scope.autoriteContractanteId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d where d = ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim where dperim = ")
                     .append(alias).append(".certificatCredit.demandeCorrection ")
-                    .append("and d.autoriteContractante.id = :scopeAc)");
+                    .append("and dperim.autoriteContractante.id = :scopeAc)");
         }
         if (scope.delegueUserId() != null) {
-            sb.append(" and exists (select 1 from DemandeCorrection d join d.marche m join m.delegues md ")
-                    .append("where d = ").append(alias).append(".certificatCredit.demandeCorrection ")
+            sb.append(" and exists (select 1 from DemandeCorrection dperim join dperim.marche m join m.delegues md ")
+                    .append("where dperim = ").append(alias).append(".certificatCredit.demandeCorrection ")
                     .append("and md.delegue.id = :scopeDelegue)");
         }
         if (scope.perimetreVide()) {

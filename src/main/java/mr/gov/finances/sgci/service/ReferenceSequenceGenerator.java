@@ -108,6 +108,25 @@ public class ReferenceSequenceGenerator {
         return FormatReference.sansMois(prefix, value, year);
     }
 
+    /**
+     * Valeur suivante d'un compteur qui ne descend jamais sous {@code plancher} : la numérotation des
+     * crédits continue après le dernier numéro de l'archive, celle des utilisations après le dernier rang
+     * du crédit.
+     *
+     * <p>Contrairement aux références de dépôt, le compteur suit la transaction appelante : si l'ouverture
+     * du crédit échoue, le numéro n'est pas consommé (les numéros de crédit se suivent sans trou). Le
+     * verrou de la ligne sérialise deux ouvertures simultanées.
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public long nextAvecPlancher(String key, long plancher) {
+        ReferenceSequence sequence = repository.findByKeyForUpdate(key)
+                .orElseGet(() -> createSequence(key));
+        long value = Math.max(sequence.getCurrentValue(), plancher) + 1;
+        sequence.setCurrentValue(value);
+        repository.saveAndFlush(sequence);
+        return value;
+    }
+
     private String format(String prefix, long value, int month, int year) {
         return FormatReference.avecMois(prefix, value, month, year);
     }

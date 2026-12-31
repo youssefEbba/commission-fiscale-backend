@@ -65,8 +65,8 @@ import java.util.stream.Stream;
  *       soldes sont recalculés — consommé conservé, restant remplacé.</li>
  * </ol>
  *
- * <p>La DGTCP rejette à l'examen, le Président à la validation. Une fois la correction créée, c'est
- * elle qui décide.
+ * <p>La DGTCP examine ; le Président valide ou rejette (note de service du 23/12/2026, P7). Une fois la
+ * correction créée, c'est elle qui décide.
  */
 @Service
 @RequiredArgsConstructor
@@ -92,6 +92,7 @@ public class AvenantService {
     private final NotificationService notificationService;
     private final AuditService auditService;
     private final DocumentAvenantRepository documentAvenantRepository;
+    private final mr.gov.finances.sgci.repository.DocumentRepository documentRepository;
     private final DocumentRequirementValidator requirementValidator;
 
     // ── lectures ────────────────────────────────────────────────────────────────────────────
@@ -203,6 +204,7 @@ public class AvenantService {
             }
         }
         exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
+        refuserSiTvaTransferee(request.getType(), certificat);
         Avenant a = repository.save(Avenant.builder()
                 .numero(referenceSequenceGenerator.next(PREFIX_AVENANT))
                 .type(request.getType())
@@ -219,6 +221,20 @@ public class AvenantService {
         auditService.log(AuditAction.CREATE, "Avenant", String.valueOf(a.getId()), dto);
         notifier(a, "Nouvel avenant " + a.getNumero() + " déposé : à examiner par la DGTCP");
         return dto;
+    }
+
+    /**
+     * Un avenant financier ne s'applique pas à un crédit dont la TVA à l'importation a été
+     * transférée. Le refus n'existait qu'à l'application, après tout le circuit (DGTCP, Président) :
+     * il est maintenant opposé dès le dépôt, et rappelé à chaque étape (recette, R27).
+     */
+    private static void refuserSiTvaTransferee(mr.gov.finances.sgci.domain.enums.TypeAvenant type, CertificatCredit c) {
+        if (type == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER && c != null
+                && c.getTransfertCredit() != null
+                && c.getTransfertCredit().getStatut() == StatutTransfert.TRANSFERE) {
+            throw ApiException.conflict(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Avenant financier impossible : la TVA à l'importation de ce crédit a été transférée.");
+        }
     }
 
     /** Un avenant financier précise les crédits proposés, positifs ou nuls. */
@@ -242,7 +258,8 @@ public class AvenantService {
         }
         if (a.getStatut() != StatutAvenant.DEPOSE) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "L'avenant est " + a.getStatut() + " : il ne se " + geste + " plus une fois pris en charge par la DGTCP");
+                    "Cet avenant est " + libelle(a.getStatut()) + " : il ne peut plus être " + participe(geste)
+                            + ". Seul un avenant déposé, pas encore pris en charge par la DGTCP, peut l'être.");
         }
         return a;
     }
@@ -252,6 +269,7 @@ public class AvenantService {
     public AvenantDto modifier(Long id, ModifierAvenantRequest request, AuthenticatedUser user) {
         Avenant a = chargerPourSonDeposant(id, user, "modifier");
         exigerCreditsProposes(request.getType(), request.getCreditExterieurPropose(), request.getCreditInterieurPropose());
+        refuserSiTvaTransferee(request.getType(), a.getCertificatCredit());
         boolean financier = request.getType() == mr.gov.finances.sgci.domain.enums.TypeAvenant.FINANCIER;
         a.setType(request.getType());
         a.setMotif(request.getMotif());
@@ -280,6 +298,7 @@ public class AvenantService {
         exigerActeur(user, Role.DGTCP, motif, "La prise en charge d'un avenant revient à la DGTCP");
         Avenant a = charger(id, user);
         exigerStatut(a, StatutAvenant.DEPOSE, "prendre en charge");
+        refuserSiTvaTransferee(a.getType(), a.getCertificatCredit());
         // Les pièces du dépôt se joignent tant que l'avenant est déposé : la prise en charge les clôt,
         // c'est donc là que celles que la GED rend obligatoires sont exigées. La décision de la
         // Commission n'existe pas encore : elle est réputée présente ici et exigée à la validation.
@@ -299,6 +318,7 @@ public class AvenantService {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
                     "Avenant déjà validé : sa demande de correction suit son circuit");
         }
+        refuserSiTvaTransferee(a.getType(), a.getCertificatCredit());
         exigerPiecesObligatoires(a, Set.of());
         a.setValideParId(user.getUserId());
         a.setDateValidation(Instant.now());
@@ -317,9 +337,9 @@ public class AvenantService {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Le motif du rejet est obligatoire");
         }
         Role role = user != null ? user.getRole() : null;
-        if (role != Role.DGTCP && role != Role.PRESIDENT && role != Role.ADMIN_SI) {
+        if (role != Role.PRESIDENT && role != Role.ADMIN_SI) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Un avenant est rejeté par la DGTCP à l'examen ou par le Président à la validation");
+                    "La DGTCP examine l'avenant ; le rejet revient au Président");
         }
         Avenant a = charger(id, user);
         boolean rejetable = a.getStatut() == StatutAvenant.DEPOSE
@@ -327,9 +347,9 @@ public class AvenantService {
         if (!rejetable) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, a.getDemandeCorrection() != null
                     ? "Rejet impossible : la demande de correction de l'avenant décide désormais de son sort"
-                    : "Rejet impossible dans le statut " + a.getStatut());
+                    : "Rejet impossible : cet avenant est déjà " + libelle(a.getStatut()) + ".");
         }
-        if (role == Role.PRESIDENT && a.getStatut() != StatutAvenant.EN_COURS_TRAITEMENT) {
+        if (a.getStatut() != StatutAvenant.EN_COURS_TRAITEMENT) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le Président se prononce après l'examen de la DGTCP");
         }
         a.setStatut(StatutAvenant.REJETE);
@@ -436,10 +456,32 @@ public class AvenantService {
         d.setModeleFiscal(ModeleFiscal.builder().demandeCorrection(d).build());
         d.setDqe(Dqe.builder().demandeCorrection(d).build());
         d = demandeRepository.save(d);
+        reprendrePiecesDeLAvenant(a, d);
         dossierGedService.ensureCreatedForDemandeCorrection(d.getId());
         auditService.log(AuditAction.CREATE, "DemandeCorrection", String.valueOf(d.getId()),
                 Map.of("avenantId", a.getId(), "reference", d.getReference()));
         return d;
+    }
+
+    /**
+     * Les pièces de l'avenant (avenant au contrat, note de service…) accompagnent sa demande de
+     * correction : sans elles, les membres qui visent ne voyaient que le reçu de dépôt (recette,
+     * R26). Le fichier n'est pas dupliqué, seule la fiche de la pièce l'est.
+     */
+    private void reprendrePiecesDeLAvenant(Avenant a, DemandeCorrection d) {
+        for (mr.gov.finances.sgci.domain.entity.DocumentAvenant piece : documentAvenantRepository.findByAvenantIdAndActifTrue(a.getId())) {
+            if (DocumentDepotPolicy.estRecuDeDepot(piece.getCodeDocument())) {
+                continue;   // la demande aura son propre reçu
+            }
+            documentRepository.save(mr.gov.finances.sgci.domain.entity.Document.builder()
+                    .codeDocument(piece.getCodeDocument())
+                    .nomFichier(piece.getNomFichier())
+                    .chemin(piece.getChemin())
+                    .dateUpload(piece.getDateUpload() != null ? piece.getDateUpload() : Instant.now())
+                    .taille(piece.getTaille())
+                    .demandeCorrection(d)
+                    .build());
+        }
     }
 
     // ── outils ──────────────────────────────────────────────────────────────────────────────
@@ -463,9 +505,32 @@ public class AvenantService {
     private static void exigerStatut(Avenant a, StatutAvenant attendu, String geste) {
         if (a.getStatut() != attendu) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "Impossible de " + geste + " l'avenant : il est " + a.getStatut()
-                            + " (attendu : " + attendu + ")");
+                    "Impossible " + (commenceParUneVoyelle(geste) ? "d'" : "de ") + geste + " l'avenant : il est "
+                            + libelle(a.getStatut()) + ", alors qu'il doit être " + libelle(attendu) + ".");
         }
+    }
+
+    /** Le statut tel que l'utilisateur le lit, dans les messages d'erreur. */
+    static String libelle(StatutAvenant statut) {
+        if (statut == null) {
+            return "sans statut";
+        }
+        return switch (statut) {
+            case DEPOSE -> "déposé";
+            case EN_COURS_TRAITEMENT -> "en cours de traitement";
+            case ADOPTE -> "adopté";
+            case APPLIQUE -> "appliqué";
+            case REJETE -> "rejeté";
+            case ANNULE -> "retiré";
+        };
+    }
+
+    private static String participe(String geste) {
+        return geste.endsWith("er") ? geste.substring(0, geste.length() - 2) + "é" : geste;
+    }
+
+    private static boolean commenceParUneVoyelle(String mot) {
+        return !mot.isEmpty() && "aeéèêiouy".indexOf(Character.toLowerCase(mot.charAt(0))) >= 0;
     }
 
     private AvenantDto enregistrer(Avenant a, String motifSubstitution, String message) {

@@ -5,6 +5,7 @@ import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.DocumentUtilisationCredit;
 import mr.gov.finances.sgci.domain.entity.UtilisationCredit;
 import mr.gov.finances.sgci.domain.entity.UtilisationTVAInterieure;
+import mr.gov.finances.sgci.domain.enums.DecisionCorrectionType;
 import mr.gov.finances.sgci.domain.enums.ProcessusDocument;
 import mr.gov.finances.sgci.domain.enums.Role;
 import mr.gov.finances.sgci.domain.enums.StatutCertificat;
@@ -36,14 +37,15 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Circuit « Trésor » d'une utilisation en TVA intérieure : la DGTCP valide, saisit elle-même la
- * quittance DGI, apure, génère le certificat et le transmet au Président. La DGI est seulement
- * notifiée.
+ * Circuit « Trésor » d'une utilisation en TVA intérieure : la DGTCP valide, la DGI vise la
+ * liquidation (note de service du 23/12/2026, P6), la DGTCP saisit la quittance DGI, apure, génère le
+ * certificat et le transmet au Président.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -53,6 +55,7 @@ class CircuitTresorUtilisationTvaIT {
     private static final String DEMO_CERTIFICAT = "CI-DEMO-SCEN-E";
 
     @Autowired private UtilisationCreditService service;
+    @Autowired private mr.gov.finances.sgci.service.DecisionUtilisationCreditService decisionService;
     @Autowired private UtilisationCreditRepository utilisationRepository;
     @Autowired private CertificatCreditRepository certificatRepository;
     @Autowired private DocumentUtilisationCreditRepository documentRepository;
@@ -98,13 +101,22 @@ class CircuitTresorUtilisationTvaIT {
 
     @Test
     @Transactional
-    void laDgtcpSaisitLaQuittanceDgi_apure_puisLePresidentSigne() throws Exception {
+    void laDgiVise_laDgtcpSaisitLaQuittance_apure_puisLePresidentSigne() throws Exception {
         preparerCredit();
         UtilisationTVAInterieure u = tva(true, StatutUtilisation.VALIDEE, BigDecimal.valueOf(400));
         Instant hier = Instant.now().minus(1, ChronoUnit.DAYS);
 
         assertThatThrownBy(() -> service.deposerQuittanceDgi(u.getId(), "QDGI-1", hier, BigDecimal.valueOf(400), pdf(), dgi))
-                .as("la DGI n'intervient plus").isInstanceOf(ApiException.class).hasMessageContaining("DGTCP");
+                .as("la quittance reste saisie par la DGTCP").isInstanceOf(ApiException.class).hasMessageContaining("DGTCP");
+        assertThatThrownBy(() -> service.deposerQuittanceDgi(u.getId(), "QDGI-1", hier, BigDecimal.valueOf(400), pdf(), dgtcp))
+                .as("visa de la DGI obligatoire").isInstanceOf(ApiException.class).hasMessageContaining("visa de la DGI");
+        assertThatThrownBy(() -> service.apurerTVAInterieure(u.getId(), null, dgtcp)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.viserLiquidationDgi(u.getId(), null, dgtcp))
+                .as("le visa revient à la DGI").isInstanceOf(ApiException.class);
+        UtilisationCreditDto visee = service.viserLiquidationDgi(u.getId(), null, dgi);
+        assertThat(visee.getStatut()).isEqualTo(StatutUtilisation.VISE);
+        assertThat(visee.getDateVisaDgi()).isNotNull();
+        assertThat(visee.getVisaDgiPar()).isNotBlank();
         assertThat(service.deposerQuittanceDgi(u.getId(), "QDGI-1", hier, BigDecimal.valueOf(400), pdf(), dgtcp).getStatut())
                 .isEqualTo(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE);
 
@@ -131,11 +143,28 @@ class CircuitTresorUtilisationTvaIT {
 
     @Test
     @Transactional
+    void laDgiPeutDemanderUnePiece_etSonVisaEstARefaire() {
+        preparerCredit();
+        UtilisationTVAInterieure u = tva(true, StatutUtilisation.VALIDEE, BigDecimal.valueOf(400));
+        String piece = requirementRepository.findByProcessusOrderByOrdreAffichageAsc(ProcessusDocument.UTILISATION_CI_TVA_INTERIEURE)
+                .stream().filter(DocumentRequirement::estUtilisable).findFirst().orElseThrow().getCodeDocument();
+        var rejet = decisionService.saveDecision(u.getId(), DecisionCorrectionType.REJET_TEMP, "Facture illisible",
+                Set.of(piece), dgi);
+        assertThatThrownBy(() -> service.viserLiquidationDgi(u.getId(), null, dgi)).isInstanceOf(ApiException.class);
+        decisionService.resolveRejetTemp(rejet.getId(), dgi);
+        assertThat(utilisationRepository.findById(u.getId()).orElseThrow().getStatut())
+                .as("le Trésor revérifie, puis la DGI vise").isEqualTo(StatutUtilisation.A_RECONTROLER);
+    }
+
+    @Test
+    @Transactional
     void lAncienCircuit_laisseLaQuittanceALaDgi() throws Exception {
         preparerCredit();
         UtilisationTVAInterieure u = tva(false, StatutUtilisation.VALIDEE, BigDecimal.valueOf(400));
         Instant hier = Instant.now().minus(1, ChronoUnit.DAYS);
 
+        assertThatThrownBy(() -> service.viserLiquidationDgi(u.getId(), null, dgi))
+                .isInstanceOf(ApiException.class).hasMessageContaining("ancien circuit");
         assertThatThrownBy(() -> service.deposerQuittanceDgi(u.getId(), "QDGI-2", hier, BigDecimal.valueOf(400), pdf(), dgtcp))
                 .isInstanceOf(ApiException.class).hasMessageContaining("DGI");
         assertThat(service.deposerQuittanceDgi(u.getId(), "QDGI-2", hier, BigDecimal.valueOf(400), pdf(), dgi).getStatut())

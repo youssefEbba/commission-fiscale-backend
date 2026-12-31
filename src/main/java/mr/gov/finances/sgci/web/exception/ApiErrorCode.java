@@ -14,6 +14,8 @@ public final class ApiErrorCode {
     public static final String ACCESS_DENIED = "ACCESS_DENIED";
     public static final String ROLE_FORBIDDEN = "ROLE_FORBIDDEN";
     public static final String CONFLICT = "CONFLICT";
+    /** L'entreprise choisie pour un crédit repris n'a pas le NIF du crédit : à confirmer. */
+    public static final String NIF_DIFFERENT = "NIF_DIFFERENT";
     public static final String BUSINESS_RULE_VIOLATION = "BUSINESS_RULE_VIOLATION";
     public static final String WORKFLOW_TRANSITION_INVALID = "WORKFLOW_TRANSITION_INVALID";
     public static final String AUTH_REQUIRED = "AUTH_REQUIRED";

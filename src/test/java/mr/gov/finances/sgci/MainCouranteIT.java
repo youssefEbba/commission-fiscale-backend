@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 @ActiveProfiles("test")
 class MainCouranteIT {
 
+    @Autowired private mr.gov.finances.sgci.repository.DecisionCorrectionRepository decisionCorrectionRepository;
     @Autowired
     private MainCouranteService service;
 
@@ -118,6 +119,18 @@ class MainCouranteIT {
         // déjà traités cesse d'être consultée au bout d'une semaine.
         DemandeCorrection demande = demandeNeuve(StatutDemande.EN_EVALUATION,
                 Instant.now().minus(5, ChronoUnit.DAYS));
+        assertThat(pour("dgi", Role.DGI).getLignes())
+                .as("la DGD vise en premier")
+                .extracting(LigneMainCouranteDto::getId)
+                .doesNotContain(demande.getId());
+
+        // Le visa tel que l'application l'enregistre : la décision et le marqueur.
+        decisionCorrectionRepository.saveAndFlush(mr.gov.finances.sgci.domain.entity.DecisionCorrection.builder()
+                .demandeCorrection(demande).role(Role.DGD)
+                .decision(mr.gov.finances.sgci.domain.enums.DecisionCorrectionType.VISA)
+                .dateDecision(Instant.now())
+                .utilisateur(utilisateurRepository.findByUsername("dgd").orElseThrow())
+                .build());
         demande.setValidationDgd(true);
         demandeRepository.saveAndFlush(demande);
 
