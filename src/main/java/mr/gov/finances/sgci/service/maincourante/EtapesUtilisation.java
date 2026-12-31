@@ -47,13 +47,13 @@ public final class EtapesUtilisation {
     private static final Map<StatutUtilisation, Set<Role>> TVA_INTERIEURE = new LinkedHashMap<>();
 
     /**
-     * Circuit « Trésor », douane (dossiers déposés depuis décembre 2026) : la DGTCP instruit seule ;
-     * la DGD n'intervient que sur demande de correction ; l'entreprise saisit le chèque s'il reste
+     * Circuit « Trésor », douane (dossiers déposés depuis décembre 2026) : la DGD valide le bulletin
+     * sous 48 heures, la DGTCP instruit et peut lui demander une correction ; l'entreprise saisit le chèque s'il reste
      * une part à payer ; le Président signe.
      */
     private static final Map<StatutUtilisation, Set<Role>> DOUANE_TRESOR = new LinkedHashMap<>();
 
-    /** Circuit « Trésor », TVA intérieure : la DGTCP saisit aussi la quittance DGI ; la DGI est notifiée. */
+    /** Circuit « Trésor », TVA intérieure : la DGI vise la liquidation, la DGTCP saisit la quittance DGI. */
     private static final Map<StatutUtilisation, Set<Role>> TVA_INTERIEURE_TRESOR = new LinkedHashMap<>();
 
     static {
@@ -97,8 +97,9 @@ public final class EtapesUtilisation {
 
         // ── Circuit « Trésor », douane ─────────────────────────────────────────────────────────
         DOUANE_TRESOR.put(StatutUtilisation.BROUILLON, EnumSet.of(Role.ENTREPRISE, Role.SOUS_TRAITANT));
-        DOUANE_TRESOR.put(StatutUtilisation.DEMANDEE, EnumSet.of(Role.DGTCP));
-        DOUANE_TRESOR.put(StatutUtilisation.A_RECONTROLER, EnumSet.of(Role.DGTCP));
+        // La Douane valide le bulletin (48 heures, sinon le système) ; après un rejet, il lui revient.
+        DOUANE_TRESOR.put(StatutUtilisation.DEMANDEE, EnumSet.of(Role.DGD));
+        DOUANE_TRESOR.put(StatutUtilisation.A_RECONTROLER, EnumSet.of(Role.DGD));
         DOUANE_TRESOR.put(StatutUtilisation.EN_VERIFICATION, EnumSet.of(Role.DGTCP));
         // La DGTCP a demandé une correction : la Douane corrige le bulletin et le lui renvoie.
         DOUANE_TRESOR.put(StatutUtilisation.EN_CORRECTION_DGD, EnumSet.of(Role.DGD));
@@ -116,8 +117,9 @@ public final class EtapesUtilisation {
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.DEMANDEE, EnumSet.of(Role.DGTCP));
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.A_RECONTROLER, EnumSet.of(Role.DGTCP));
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.EN_VERIFICATION, EnumSet.of(Role.DGTCP));
-        // Validée : la DGTCP saisit elle-même la quittance DGI.
-        TVA_INTERIEURE_TRESOR.put(StatutUtilisation.VALIDEE, EnumSet.of(Role.DGTCP));
+        // Validée : la DGI vise la liquidation, puis la DGTCP saisit la quittance DGI.
+        TVA_INTERIEURE_TRESOR.put(StatutUtilisation.VALIDEE, EnumSet.of(Role.DGI));
+        TVA_INTERIEURE_TRESOR.put(StatutUtilisation.VISE, EnumSet.of(Role.DGTCP));
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.QUITTANCE_DGI_ENREGISTREE, EnumSet.of(Role.DGTCP));
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.APUREE, EnumSet.of(Role.DGTCP));
         TVA_INTERIEURE_TRESOR.put(StatutUtilisation.TRANSMISE_AU_PRESIDENT, EnumSet.of(Role.PRESIDENT));
@@ -206,14 +208,16 @@ public final class EtapesUtilisation {
     private static String actionCircuitTresor(TypeUtilisation type, StatutUtilisation statut) {
         if (type == TypeUtilisation.TVA_INTERIEURE) {
             return switch (statut) {
-                case VALIDEE -> "Saisir la quittance DGI";
+                case VALIDEE -> "Viser la liquidation de TVA";
+                case VISE -> "Saisir la quittance DGI";
                 case APUREE -> "Générer le certificat d'utilisation et transmettre au Président";
                 case TRANSMISE_AU_PRESIDENT -> "Signer le certificat d'utilisation";
                 default -> null;
             };
         }
         return switch (statut) {
-            case DEMANDEE, A_RECONTROLER, EN_VERIFICATION ->
+            case DEMANDEE, A_RECONTROLER -> "Vérifier et valider le bulletin de liquidation (48 heures)";
+            case EN_VERIFICATION ->
                     "Vérifier le bulletin, demander une correction à la Douane ou valider la liquidation";
             case EN_CORRECTION_DGD -> "Corriger le bulletin et le renvoyer au Trésor";
             case VISE -> "Saisir le chèque de la part à payer, ou les quittances du Trésor";

@@ -33,6 +33,7 @@ public class EntrepriseService {
     private final UtilisateurRepository utilisateurRepository;
     private final EffectiveIdentityService effectiveIdentityService;
     private final AuditService auditService;
+    private final mr.gov.finances.sgci.service.archive.RattachementArchiveService rattachementArchiveService;
 
     @Transactional(readOnly = true)
     public List<EntrepriseDto> findAll() {
@@ -79,15 +80,13 @@ public class EntrepriseService {
     @Transactional
     public EntrepriseDto create(EntrepriseDto dto) {
         assertIdentificationCoherente(dto);
-        if (dto.getNif() != null && !dto.getNif().isBlank() && repository.existsByNif(dto.getNif())) {
-            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Une entreprise avec ce NIF existe déjà");
-        }
+        assertNifLibre(dto.getNif(), null);
         Entreprise entity = Entreprise.builder()
                 .raisonSociale(dto.getRaisonSociale())
                 .nomCommercial(dto.getNomCommercial())
                 .activite(dto.getActivite())
                 .autre(dto.getAutre())
-                .nif(dto.getNif())
+                .nif(nifPropre(dto.getNif()))
                 .adresse(dto.getAdresse())
                 .situationFiscale(dto.getSituationFiscale())
                 .entrepriseEtrangere(dto.isEntrepriseEtrangere())
@@ -98,6 +97,7 @@ public class EntrepriseService {
         entity = repository.save(entity);
         EntrepriseDto result = toDto(entity);
         auditService.log(AuditAction.CREATE, "Entreprise", String.valueOf(entity.getId()), result);
+        rattachementArchiveService.rattacherParNif(entity);
         return result;
     }
 
@@ -105,11 +105,12 @@ public class EntrepriseService {
     public EntrepriseDto update(Long id, EntrepriseDto dto) {
         Entreprise entity = repository.findById(id).orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Entreprise non trouvée: " + id));
         assertIdentificationCoherente(dto);
+        assertNifLibre(dto.getNif(), id);
         entity.setRaisonSociale(dto.getRaisonSociale());
         entity.setNomCommercial(dto.getNomCommercial());
         entity.setActivite(dto.getActivite());
         entity.setAutre(dto.getAutre());
-        entity.setNif(dto.getNif());
+        entity.setNif(nifPropre(dto.getNif()));
         entity.setAdresse(dto.getAdresse());
         entity.setSituationFiscale(dto.getSituationFiscale());
         entity.setEntrepriseEtrangere(dto.isEntrepriseEtrangere());
@@ -124,6 +125,7 @@ public class EntrepriseService {
         entity = repository.save(entity);
         EntrepriseDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "Entreprise", String.valueOf(id), result);
+        rattachementArchiveService.rattacherParNif(entity);
         return result;
     }
 
@@ -150,6 +152,18 @@ public class EntrepriseService {
         }
     }
 
+    /** Un NIF ne désigne qu'une entreprise, qu'on l'écrive avec ou sans zéros de tête. */
+    private void assertNifLibre(String nif, Long sauf) {
+        repository.rechercherParNif(nif).filter(e -> !e.getId().equals(sauf)).ifPresent(e -> {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT,
+                    "Une entreprise avec ce NIF existe déjà : " + e.getRaisonSociale() + " (NIF " + e.getNif() + ")");
+        });
+    }
+
+    private static String nifPropre(String nif) {
+        return nif == null || nif.isBlank() ? null : nif.trim();
+    }
+
     @Transactional
     public void deleteById(Long id) {
         if (!repository.existsById(id)) {
@@ -160,7 +174,10 @@ public class EntrepriseService {
     }
 
     private void assertCanViewEntreprise(Long entrepriseId, AuthenticatedUser user) {
-        if (hasAuthority("entreprise.list")) {
+        // Une entreprise n'ouvre que sa fiche, même si son rôle a reçu le droit de lister (27/12/2026).
+        boolean externe = user != null && (user.getRole() == mr.gov.finances.sgci.domain.enums.Role.ENTREPRISE
+                || user.getRole() == mr.gov.finances.sgci.domain.enums.Role.SOUS_TRAITANT);
+        if (!externe && hasAuthority("entreprise.list")) {
             return;
         }
         if (user == null || user.getUserId() == null) {

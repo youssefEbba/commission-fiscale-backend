@@ -115,9 +115,10 @@ public class ReclamationDemandeCorrectionService {
     public ReclamationDemandeCorrectionDto traiter(Long demandeId, Long reclamationId, boolean acceptee, String motifReponse, MultipartFile file, AuthenticatedUser user) throws IOException {
         assertActorUser(user);
         Role role = loadRole(user);
-        if (role != Role.DGTCP && role != Role.PRESIDENT) {
+        // Note de service du 23/12/2026, P2 : la DGTCP traite la réclamation, qu'elle l'accepte ou la rejette.
+        if (role != Role.DGTCP) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Seuls le DGTCP ou le Président peuvent traiter une réclamation");
+                    "Le traitement d'une réclamation revient à la DGTCP");
         }
         if (!demandeCorrectionService.userCanAccessDemandeCorrection(demandeId, user)) {
             throw ApiException.forbidden(ApiErrorCode.ACCESS_DENIED, "Accès refusé: demande hors périmètre");
@@ -160,11 +161,6 @@ public class ReclamationDemandeCorrectionService {
 
         if (file != null && !file.isEmpty()) {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, "Ne pas envoyer de fichier pour une acceptation");
-        }
-
-        if (role != Role.DGTCP) {
-            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Seul le DGTCP peut accepter une réclamation et rouvrir le dossier");
         }
 
         DemandeCorrection demande = rec.getDemandeCorrection();

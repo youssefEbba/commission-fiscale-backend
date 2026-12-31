@@ -135,9 +135,18 @@ public class CertificatCredit {
         return Boolean.TRUE.equals(circuitTresor);
     }
 
+    /**
+     * Titulaire du crédit. Vide seulement pour un crédit repris de l'ancienne application dont le NIF
+     * n'est pas encore celui d'une entreprise enregistrée : le crédit se consulte, mais aucune
+     * utilisation ne s'y dépose avant le rattachement ({@code RattachementArchiveService}).
+     */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "entreprise_id", nullable = false)
+    @JoinColumn(name = "entreprise_id")
     private Entreprise entreprise;
+
+    /** NIF lu dans le relevé de l'ancienne application : il rattache l'entreprise quand elle s'inscrit. */
+    @Column(name = "nif_archive", length = 32)
+    private String nifArchive;
 
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "lettre_correction_id")

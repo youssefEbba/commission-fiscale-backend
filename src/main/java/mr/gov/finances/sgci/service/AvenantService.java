@@ -65,8 +65,8 @@ import java.util.stream.Stream;
  *       soldes sont recalculés — consommé conservé, restant remplacé.</li>
  * </ol>
  *
- * <p>La DGTCP rejette à l'examen, le Président à la validation. Une fois la correction créée, c'est
- * elle qui décide.
+ * <p>La DGTCP examine ; le Président valide ou rejette (note de service du 23/12/2026, P7). Une fois la
+ * correction créée, c'est elle qui décide.
  */
 @Service
 @RequiredArgsConstructor
@@ -337,9 +337,9 @@ public class AvenantService {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED, "Le motif du rejet est obligatoire");
         }
         Role role = user != null ? user.getRole() : null;
-        if (role != Role.DGTCP && role != Role.PRESIDENT && role != Role.ADMIN_SI) {
+        if (role != Role.PRESIDENT && role != Role.ADMIN_SI) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Un avenant est rejeté par la DGTCP à l'examen ou par le Président à la validation");
+                    "La DGTCP examine l'avenant ; le rejet revient au Président");
         }
         Avenant a = charger(id, user);
         boolean rejetable = a.getStatut() == StatutAvenant.DEPOSE
@@ -349,7 +349,7 @@ public class AvenantService {
                     ? "Rejet impossible : la demande de correction de l'avenant décide désormais de son sort"
                     : "Rejet impossible : cet avenant est déjà " + libelle(a.getStatut()) + ".");
         }
-        if (role == Role.PRESIDENT && a.getStatut() != StatutAvenant.EN_COURS_TRAITEMENT) {
+        if (a.getStatut() != StatutAvenant.EN_COURS_TRAITEMENT) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Le Président se prononce après l'examen de la DGTCP");
         }
         a.setStatut(StatutAvenant.REJETE);

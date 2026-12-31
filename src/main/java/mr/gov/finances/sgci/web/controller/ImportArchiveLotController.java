@@ -5,11 +5,13 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import mr.gov.finances.sgci.security.AuthenticatedUser;
 import mr.gov.finances.sgci.service.archive.ImportArchiveLotService;
+import mr.gov.finances.sgci.service.archive.RattachementArchiveService;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.AffectationRequest;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.CreditDetailDto;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.ImportRequest;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.ImportResultatDto;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.LotDto;
+import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.RepriseResultatDto;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -30,6 +32,7 @@ import java.util.List;
 public class ImportArchiveLotController {
 
     private final ImportArchiveLotService service;
+    private final RattachementArchiveService rattachementService;
 
     /** Lit le fichier et enregistre le lot ; le même fichier versé deux fois rend le lot existant. */
     @PostMapping(consumes = "multipart/form-data")
@@ -38,6 +41,21 @@ public class ImportArchiveLotController {
     public LotDto analyser(@RequestParam("fichier") MultipartFile fichier,
                            @AuthenticationPrincipal AuthenticatedUser user) {
         return service.analyser(fichier, user);
+    }
+
+    /**
+     * Reprend toute la situation en une action : les crédits connus sont complétés, les nouveaux créés, et
+     * ce qui est déjà enregistré (entreprise, autorité, marché) est rattaché. Verser le même fichier deux
+     * fois ne double rien.
+     */
+    @PostMapping(path = "/reprise", consumes = "multipart/form-data")
+    @PreAuthorize("hasAuthority('archive.import')")
+    @Operation(summary = "Reprendre une situation de l'ancienne application en une seule action")
+    public RepriseResultatDto reprendre(@RequestParam("fichier") MultipartFile fichier,
+                                        @RequestParam(defaultValue = "false") boolean confirmerAnomalies,
+                                        @AuthenticationPrincipal AuthenticatedUser user) {
+        rattachementService.rapprocherTout();
+        return service.reprendre(fichier, confirmerAnomalies, user);
     }
 
     @GetMapping

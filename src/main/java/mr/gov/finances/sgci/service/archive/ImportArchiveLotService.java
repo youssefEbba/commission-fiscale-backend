@@ -26,7 +26,9 @@ import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.AffectationRequest;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.CreditDetailDto;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.CreditDto;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.ImportResultatDto;
+import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.LigneRepriseDto;
 import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.LotDto;
+import mr.gov.finances.sgci.web.dto.archive.LotArchiveDtos.RepriseResultatDto;
 import mr.gov.finances.sgci.web.dto.archive.ReleveArchiveDto;
 import mr.gov.finances.sgci.web.dto.archive.VerificationNifDto;
 import mr.gov.finances.sgci.web.exception.ApiErrorCode;
@@ -40,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -562,6 +565,23 @@ public class ImportArchiveLotService {
      * déjà importés.
      */
     public ImportResultatDto importer(Long lotId, List<Long> creditIds, AuthenticatedUser user) {
+        Traitement t = importerTous(lotId, creditIds, user);
+        return transactionParCredit.execute(tx -> ImportResultatDto.builder()
+                .importes(t.resultats().size())
+                .erreurs(t.erreurs().size())
+                .nonPrets(t.nonPrets().size())
+                .credits(creditRepository.findAllById(t.traites()).stream()
+                        .map(c -> toDto(c, lire(c)))
+                        .toList())
+                .build());
+    }
+
+    /** Ce qu'un passage d'import a fait, crédit de lot par crédit de lot. */
+    private record Traitement(Map<Long, ImportArchiveResultatDto> resultats, List<Long> erreurs,
+                              List<Long> nonPrets, List<Long> traites) {
+    }
+
+    private Traitement importerTous(Long lotId, List<Long> creditIds, AuthenticatedUser user) {
         List<Long> ids = transactionParCredit.execute(tx -> {
             LotImportArchive lot = lot(lotId);
             Set<Long> demandes = creditIds == null || creditIds.isEmpty() ? null : new HashSet<>(creditIds);
@@ -571,25 +591,21 @@ public class ImportArchiveLotService {
                     .toList();
         });
 
-        int importes = 0;
-        int erreurs = 0;
-        int nonPrets = 0;
-        List<Long> traites = new ArrayList<>();
+        Traitement t = new Traitement(new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (Long id : ids) {
             Boolean pret = transactionParCredit.execute(tx -> {
                 LotImportArchiveCredit c = creditRepository.findById(id).orElseThrow();
-                return c.getStatut() == StatutCreditLotArchive.PRET || c.getStatut() == StatutCreditLotArchive.ERREUR
+                return c.getStatut() != StatutCreditLotArchive.IGNORE
                         && statutCalcule(c, lire(c)) == StatutCreditLotArchive.PRET;
             });
             if (!Boolean.TRUE.equals(pret)) {
-                nonPrets++;
+                t.nonPrets().add(id);
                 continue;
             }
             try {
-                transactionParCredit.executeWithoutResult(tx -> importerCredit(id, user));
-                importes++;
+                t.resultats().put(id, transactionParCredit.execute(tx -> importerCredit(id, user)));
             } catch (RuntimeException e) {
-                erreurs++;
+                t.erreurs().add(id);
                 String message = e instanceof ApiException api ? api.getMessage()
                         : e.getClass().getSimpleName() + (e.getMessage() != null ? " : " + e.getMessage() : "");
                 log.warn("Reprise d'archive : crédit de lot {} en erreur : {}", id, message);
@@ -599,33 +615,129 @@ public class ImportArchiveLotService {
                     c.setMessageErreur(tronquer(message, 2000));
                 });
             }
-            traites.add(id);
+            t.traites().add(id);
         }
-
-        int fImportes = importes;
-        int fErreurs = erreurs;
-        int fNonPrets = nonPrets;
-        return transactionParCredit.execute(tx -> ImportResultatDto.builder()
-                .importes(fImportes)
-                .erreurs(fErreurs)
-                .nonPrets(fNonPrets)
-                .credits(creditRepository.findAllById(traites).stream()
-                        .map(c -> toDto(c, lire(c)))
-                        .toList())
-                .build());
+        return t;
     }
 
-    private void importerCredit(Long creditId, AuthenticatedUser user) {
+    // ------------------------------------------------------------------
+    // Reprise d'une situation en une seule action
+    // ------------------------------------------------------------------
+
+    /**
+     * Reprend tout le fichier d'un coup : lecture, rattachement automatique de ce qui est déjà connu, puis
+     * import de chaque crédit. Un crédit nouveau est créé même si son entreprise, son autorité, sa
+     * convention ou son marché manquent encore ; un crédit déjà repris est complété de ses nouvelles
+     * utilisations. Verser le même fichier deux fois ne double rien.
+     *
+     * <p>Seuls restent de côté les crédits sans numéro ni date, et ceux dont les montants présentent un
+     * écart, sauf si {@code confirmerAnomalies}. Le résultat compare, crédit par crédit, les soldes de
+     * l'application à ceux du fichier.
+     */
+    public RepriseResultatDto reprendre(MultipartFile fichier, boolean confirmerAnomalies, AuthenticatedUser user) {
+        Long lotId = transactionParCredit.execute(tx -> analyser(fichier, user).getId());
+        transactionParCredit.executeWithoutResult(tx -> {
+            rapprocher(lotId);
+            if (confirmerAnomalies) {
+                lot(lotId).getCredits().stream()
+                        .filter(c -> c.getStatut() != StatutCreditLotArchive.IMPORTE
+                                && c.getStatut() != StatutCreditLotArchive.IGNORE)
+                        .forEach(c -> c.setConfirmerMalgreAnomalies(true));
+            }
+        });
+        Traitement t = importerTous(lotId, null, user);
+        return transactionParCredit.execute(tx -> bilan(lotId, t));
+    }
+
+    private RepriseResultatDto bilan(Long lotId, Traitement t) {
+        RepriseResultatDto bilan = RepriseResultatDto.builder().lotId(lotId).credits(new ArrayList<>()).build();
+        LotImportArchive lot = lot(lotId);
+        bilan.setNomFichier(lot.getNomFichier());
+        bilan.setNbCredits(lot.getCredits().size());
+        for (LotImportArchiveCredit c : lot.getCredits()) {
+            ReleveArchiveDto releve = lire(c);
+            ImportArchiveResultatDto fait = t.resultats().get(c.getId());
+            CertificatCredit cert = c.getCertificat() != null
+                    ? certificatRepository.findById(c.getCertificat().getId()).orElse(null) : null;
+            int ajoutees = fait == null ? 0 : fait.getUtilisationsDouanieres() + fait.getUtilisationsInterieures();
+            String resultat;
+            if (fait != null && !fait.isCertificatDejaExistant()) {
+                resultat = "CREE";
+                bilan.setCrees(bilan.getCrees() + 1);
+            } else if (fait != null && ajoutees > 0) {
+                resultat = "COMPLETE";
+                bilan.setCompletes(bilan.getCompletes() + 1);
+            } else if (fait != null || c.getStatut() == StatutCreditLotArchive.IMPORTE) {
+                resultat = "INCHANGE";
+                bilan.setInchanges(bilan.getInchanges() + 1);
+            } else if (c.getStatut() == StatutCreditLotArchive.ERREUR) {
+                resultat = "ERREUR";
+                bilan.setErreurs(bilan.getErreurs() + 1);
+            } else if (c.getStatut() == StatutCreditLotArchive.IGNORE) {
+                resultat = "IGNORE";
+            } else {
+                resultat = "A_VERIFIER";
+                bilan.setLaissesDeCote(bilan.getLaissesDeCote() + 1);
+            }
+            bilan.setUtilisationsAjoutees(bilan.getUtilisationsAjoutees() + ajoutees);
+
+            // L'entité peut venir d'être posée par la requête : la liste se lit sur le crédit de lot si besoin.
+            List<String> aRattacher = cert != null
+                    ? mr.gov.finances.sgci.service.RattachementsManquants.de(cert) : aRattacher(c);
+            aRattacher.forEach(m -> bilan.getEntitesManquantes().merge(m, 1, Integer::sum));
+
+            BigDecimal douanier = cert == null ? null
+                    : zero(cert.getSoldeCordon()).add(zero(cert.getTvaImportationDouane()));
+            BigDecimal interieur = cert == null ? null : zero(cert.getSoldeTVA());
+            Boolean concorde = cert == null ? null
+                    : douanier.compareTo(zero(releve.getSoldeDouanierCalcule()).max(BigDecimal.ZERO)) == 0
+                    && interieur.compareTo(zero(releve.getSoldeInterieurCalcule()).max(BigDecimal.ZERO)) == 0;
+            if (Boolean.FALSE.equals(concorde)) {
+                bilan.setEcartsDeSolde(bilan.getEcartsDeSolde() + 1);
+            }
+            bilan.getCredits().add(LigneRepriseDto.builder()
+                    .creditId(c.getId())
+                    .numeroCredit(c.getNumeroCredit())
+                    .nif(c.getNif())
+                    .certificatId(cert != null ? cert.getId() : null)
+                    .reference(cert != null ? (cert.getReference() != null ? cert.getReference() : cert.getNumero()) : null)
+                    .entrepriseRaisonSociale(cert != null && cert.getEntreprise() != null
+                            ? cert.getEntreprise().getRaisonSociale() : null)
+                    .resultat(resultat)
+                    .utilisationsDuFichier(releve.getUtilisations().size())
+                    .utilisationsAjoutees(ajoutees)
+                    .soldeDouanierFichier(releve.getSoldeDouanierCalcule())
+                    .soldeInterieurFichier(releve.getSoldeInterieurCalcule())
+                    .soldeDouanier(douanier)
+                    .soldeInterieur(interieur)
+                    .soldesConformes(concorde)
+                    .entitesManquantes(aRattacher)
+                    .anomalies(releve.getAnomalies())
+                    .message(c.getMessageErreur())
+                    .build());
+        }
+        return bilan;
+    }
+
+    private static BigDecimal zero(BigDecimal v) {
+        return v != null ? v : BigDecimal.ZERO;
+    }
+
+    private ImportArchiveResultatDto importerCredit(Long creditId, AuthenticatedUser user) {
         LotImportArchiveCredit c = creditRepository.findById(creditId).orElseThrow();
         ReleveArchiveDto releve = lire(c);
         Entreprise entreprise = c.getEntreprise();
         AutoriteContractante autorite = c.getAutoriteContractante();
         Convention convention = c.getConvention();
 
-        // Un crédit dont la référence ARCHIVE-<N° Credit> existe déjà est refusé.
-        importService.refuserSiDejaRepris(releve);
+        importService.signalerNumeroPris(releve);
+        CertificatCredit existant = importService.certificatExistant(releve).orElse(null);
         Marche marche = null;
-        if (c.getMarche() != null) {
+        if (existant != null) {
+            // Crédit déjà repris : ses rattachements restent, seules ses utilisations sont complétées. Ce qui
+            // lui manque encore se remplit par le rapprochement (RattachementArchiveService).
+            log.debug("Reprise d'archive : crédit {} déjà repris, complété", c.getNumeroCredit());
+        } else if (c.getMarche() != null) {
             marche = c.getMarche();
             if (marche.getDemandeCorrection() != null) {
                 // Un marché ne porte qu'un dossier : le crédit est repris sans ce rattachement.
@@ -633,7 +745,8 @@ public class ImportArchiveLotService {
                         + " » est déjà rattaché à un autre dossier : crédit repris sans rattachement au marché.");
                 marche = null;
             }
-        } else if (Boolean.TRUE.equals(c.getCreerMarche())) {
+        } else if (Boolean.TRUE.equals(c.getCreerMarche()) && autorite != null) {
+            // Sans autorité, le marché n'aurait pas de porteur : il sera rattaché plus tard.
             marche = importService.creerMarcheDepuisReleve(releve, autorite, convention);
             c.setMarche(marche);
             c.setSourceMarche("CREE");
@@ -644,11 +757,31 @@ public class ImportArchiveLotService {
 
         c.setCertificat(entityCertificat(resultat.getCertificatId()));
         c.setDejaRepris(resultat.isCertificatDejaExistant());
+        if (existant != null) {
+            reprendreRattachement(c, existant);
+        }
         c.setStatut(StatutCreditLotArchive.IMPORTE);
         c.setMessageErreur(null);
         c.setDateImport(Instant.now());
         c.setReleveJson(ecrire(releve));
         c.setNbAnomalies(releve.getAnomalies().size());
+        return resultat;
+    }
+
+    /** Le crédit de lot affiche le rattachement réel du crédit déjà repris. */
+    private static void reprendreRattachement(LotImportArchiveCredit c, CertificatCredit existant) {
+        DemandeCorrection demande = existant.getDemandeCorrection();
+        c.setEntreprise(existant.getEntreprise());
+        c.setSourceEntreprise("CREDIT_EXISTANT");
+        if (demande != null) {
+            c.setAutoriteContractante(demande.getAutoriteContractante());
+            c.setSourceAutorite("CREDIT_EXISTANT");
+            c.setConvention(demande.getConvention());
+            c.setSourceConvention("CREDIT_EXISTANT");
+            c.setMarche(demande.getMarche());
+            c.setSourceMarche(demande.getMarche() != null ? "CREDIT_EXISTANT" : null);
+            c.setCreerMarche(false);
+        }
     }
 
     private CertificatCredit entityCertificat(Long id) {
@@ -674,6 +807,39 @@ public class ImportArchiveLotService {
             c.setSourceMarche(marche != null ? "MANUEL" : null);
             c.setCreerMarche(false);
         }
+    }
+
+    /** Rattachement complété sur le crédit importé : reporté sur ses crédits de lot, sans toucher au reste. */
+    @Transactional
+    public void reporterRattachementPartiel(Long certificatId, Entreprise entreprise, AutoriteContractante autorite,
+                                            Convention convention, Marche marche, String source) {
+        for (LotImportArchiveCredit c : creditRepository.findByCertificatId(certificatId)) {
+            if (entreprise != null) {
+                c.setEntreprise(entreprise);
+                c.setSourceEntreprise(source);
+            }
+            if (autorite != null) {
+                c.setAutoriteContractante(autorite);
+                c.setSourceAutorite(source);
+            }
+            if (convention != null) {
+                c.setConvention(convention);
+                c.setSourceConvention(source);
+            }
+            if (marche != null) {
+                c.setMarche(marche);
+                c.setSourceMarche(source);
+                c.setCreerMarche(false);
+            }
+        }
+    }
+
+    /** Relevé d'origine du crédit, tel qu'il a été importé en dernier. */
+    @Transactional(readOnly = true)
+    public java.util.Optional<ReleveArchiveDto> releveDuCertificat(Long certificatId) {
+        return creditRepository.findByCertificatId(certificatId).stream()
+                .max(java.util.Comparator.comparing(LotImportArchiveCredit::getId))
+                .map(this::lire);
     }
 
     /** Vrai si le marché a été créé par l'import de ce crédit (et non choisi parmi les marchés existants). */
@@ -727,6 +893,11 @@ public class ImportArchiveLotService {
         return manquants(c, releve).isEmpty() ? StatutCreditLotArchive.PRET : StatutCreditLotArchive.A_COMPLETER;
     }
 
+    /**
+     * Ce qui empêche l'import : le numéro, la date, ou un écart de montants à confirmer. L'entreprise,
+     * l'autorité, la convention et le marché n'en font pas partie ({@link #aRattacher}) : la Commission
+     * reprend la situation d'abord et rattache ensuite (27/12/2026).
+     */
     private List<String> manquants(LotImportArchiveCredit c, ReleveArchiveDto releve) {
         List<String> manquants = new ArrayList<>();
         if (releve.getNumeroCredit() == null || releve.getNumeroCredit().isBlank()) {
@@ -735,22 +906,33 @@ public class ImportArchiveLotService {
         if (releve.getDateCredit() == null) {
             manquants.add("DATE");
         }
-        if (c.getEntreprise() == null) {
-            manquants.add("ENTREPRISE");
-        }
-        if (c.getAutoriteContractante() == null) {
-            manquants.add("AUTORITE");
-        }
-        if (c.getConvention() == null) {
-            manquants.add("CONVENTION");
-        }
-        if (!Boolean.TRUE.equals(c.getDejaRepris()) && c.getMarche() == null && !Boolean.TRUE.equals(c.getCreerMarche())) {
-            manquants.add("MARCHE");
-        }
         if (!releve.getAnomalies().isEmpty() && !Boolean.TRUE.equals(c.getConfirmerMalgreAnomalies())) {
             manquants.add("ANOMALIES");
         }
         return manquants;
+    }
+
+    /** Entités encore inconnues, à rattacher avant ou après l'import. */
+    private static List<String> aRattacher(LotImportArchiveCredit c) {
+        List<String> liste = new ArrayList<>();
+        if (c.getEntreprise() == null) {
+            liste.add("ENTREPRISE");
+        }
+        if (c.getAutoriteContractante() == null) {
+            liste.add("AUTORITE");
+        }
+        if (c.getConvention() == null) {
+            liste.add("CONVENTION");
+        }
+        if (c.getMarche() == null) {
+            liste.add("MARCHE");
+        }
+        return liste;
+    }
+
+    /** Statut affiché : un lot analysé avant le 27/12/2026 garde en base un « à compléter » qui n'a plus lieu d'être. */
+    private StatutCreditLotArchive statutAffiche(LotImportArchiveCredit c) {
+        return c.getStatut() == StatutCreditLotArchive.A_COMPLETER ? statutCalcule(c, lire(c)) : c.getStatut();
     }
 
     private LotDto toDto(LotImportArchive lot, boolean avecCredits) {
@@ -759,7 +941,7 @@ public class ImportArchiveLotService {
         for (StatutCreditLotArchive s : StatutCreditLotArchive.values()) {
             parStatut.put(s.name(), 0L);
         }
-        credits.forEach(c -> parStatut.merge(c.getStatut().name(), 1L, Long::sum));
+        credits.forEach(c -> parStatut.merge(statutAffiche(c).name(), 1L, Long::sum));
         Set<String> nifsSansEntreprise = new LinkedHashSet<>();
         for (LotImportArchiveCredit c : credits) {
             if (c.getEntreprise() == null && c.getStatut() != StatutCreditLotArchive.IMPORTE
@@ -841,7 +1023,8 @@ public class ImportArchiveLotService {
                 .etatDgi(c.getEtatDgi())
                 .inconnuDgi(Boolean.TRUE.equals(c.getInconnuDgi()))
                 .dejaRepris(Boolean.TRUE.equals(c.getDejaRepris()))
-                .statut(c.getStatut().name())
+                .statut(statutAffiche(c).name())
+                .entitesManquantes(aRattacher(c))
                 .manquants(c.getStatut() == StatutCreditLotArchive.IMPORTE ? List.of() : manquants(c, releve))
                 .certificatId(cert != null ? cert.getId() : null)
                 .certificatReference(cert != null ? (cert.getReference() != null ? cert.getReference() : cert.getNumero()) : null)

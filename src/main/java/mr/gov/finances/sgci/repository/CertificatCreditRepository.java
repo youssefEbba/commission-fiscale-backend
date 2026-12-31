@@ -29,6 +29,12 @@ public interface CertificatCreditRepository extends JpaRepository<CertificatCred
     @Query("select c.numero from CertificatCredit c where c.numero like :suffixe")
     List<String> numerosFinissantPar(@Param("suffixe") String suffixe);
     boolean existsByNumero(String numero);
+
+    /** Crédits repris de l'ancienne application (« ARCHIVE- »). */
+    List<CertificatCredit> findByNumeroStartingWith(String prefixe);
+
+    /** Crédits repris encore sans entreprise, avec le NIF de leur relevé. */
+    List<CertificatCredit> findByEntrepriseIsNullAndNifArchiveIsNotNull();
     boolean existsByDemandeCorrectionId(Long demandeCorrectionId);
     Optional<CertificatCredit> findFirstByDemandeCorrectionId(Long demandeCorrectionId);
 

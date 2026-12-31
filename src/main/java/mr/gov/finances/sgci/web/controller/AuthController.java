@@ -32,9 +32,13 @@ public class AuthController {
     private final AuthService authService;
     private final PasswordResetService passwordResetService;
     private final PermissionService permissionService;
+    private final mr.gov.finances.sgci.web.support.VerificationPubliqueRateLimiter rateLimiter;
 
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request,
+                                               jakarta.servlet.http.HttpServletRequest requete) {
+        // Large : tout un service peut sortir par la même adresse. Le compte, lui, se bloque après 5 échecs.
+        rateLimiter.exiger(requete, "connexion", 60);
         return ResponseEntity.ok(authService.login(request));
     }
 
@@ -46,13 +50,17 @@ public class AuthController {
     }
 
     @PostMapping("/password-reset/check-email")
-    public CheckEmailResponse checkEmailForPasswordReset(@Valid @RequestBody CheckEmailRequest request) {
+    public CheckEmailResponse checkEmailForPasswordReset(@Valid @RequestBody CheckEmailRequest request,
+                                                         jakarta.servlet.http.HttpServletRequest requete) {
+        rateLimiter.exiger(requete, "mot-de-passe", 20);
         return passwordResetService.checkEmail(request.getEmail());
     }
 
     @PostMapping("/password-reset/request")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public PasswordResetRequestResponse requestPasswordReset(@Valid @RequestBody PasswordResetRequestBody request) {
+    public PasswordResetRequestResponse requestPasswordReset(@Valid @RequestBody PasswordResetRequestBody request,
+                                                              jakarta.servlet.http.HttpServletRequest requete) {
+        rateLimiter.exiger(requete, "mot-de-passe", 20);
         return passwordResetService.submitRequest(request.getEmail());
     }
 

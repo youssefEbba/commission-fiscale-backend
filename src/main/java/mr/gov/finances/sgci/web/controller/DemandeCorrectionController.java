@@ -215,7 +215,7 @@ public class DemandeCorrectionController {
     }
 
     /**
-     * Acceptation (DGTCP) ou rejet (DGTCP / Président) : {@code multipart/form-data}.
+     * Acceptation ou rejet par la DGTCP : {@code multipart/form-data}.
      * Rejet : {@code motifReponse} + {@code file} obligatoires. Acceptation : ne pas envoyer de {@code file}.
      */
     @PatchMapping(value = "/{demandeId}/reclamations/{reclamationId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

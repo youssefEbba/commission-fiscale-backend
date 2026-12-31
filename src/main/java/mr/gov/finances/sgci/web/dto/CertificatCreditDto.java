@@ -56,6 +56,10 @@ public class CertificatCreditDto {
     private boolean circuitTresor;
     private Long entrepriseId;
     private String entrepriseRaisonSociale;
+    /** NIF du relevé de l'ancienne application (crédit repris) : affiché tant que l'entreprise manque. */
+    private String nifArchive;
+    /** Entités qui manquent à un crédit repris : ENTREPRISE, AUTORITE, CONVENTION, MARCHE. Vide sinon. */
+    private java.util.List<String> entitesManquantes;
 
     private Long demandeCorrectionId;
     /** Référence lisible de la demande de correction (DC-…), à afficher au lieu de l'identifiant (A12). */

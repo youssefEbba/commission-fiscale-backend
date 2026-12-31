@@ -154,16 +154,17 @@ public class DemandeCorrection {
     /** Id du marché au moment du détachement (demande annulée) — traçabilité. */
     private Long marcheIdTrace;
 
+    /** Vide seulement sur une demande d'archive dont l'autorité n'est pas encore rattachée. */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "autorite_contractante_id", nullable = false)
+    @JoinColumn(name = "autorite_contractante_id")
     private AutoriteContractante autoriteContractante;
 
     /**
-     * Titulaire effectif du dossier (toujours renseigné).
+     * Titulaire effectif du dossier (toujours renseigné, sauf demande d'archive encore à rattacher).
      * Si {@link #groupement} est présent, ce champ pointe automatiquement vers le chef de file.
      */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "entreprise_id", nullable = false)
+    @JoinColumn(name = "entreprise_id")
     private Entreprise entreprise;
 
     /**
@@ -176,7 +177,7 @@ public class DemandeCorrection {
     private Groupement groupement;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "convention_id", nullable = false)
+    @JoinColumn(name = "convention_id")   // vide sur une demande d'archive encore à rattacher
     private Convention convention;
 
     @OneToOne(mappedBy = "demandeCorrection", cascade = CascadeType.ALL, orphanRemoval = true)

@@ -1,5 +1,7 @@
 package mr.gov.finances.sgci.service;
 
+import mr.gov.finances.sgci.domain.enums.TypeUtilisation;
+import mr.gov.finances.sgci.domain.circuit.DelaiValidationDouane;
 import mr.gov.finances.sgci.web.exception.ApiErrorCode;
 import mr.gov.finances.sgci.web.exception.ApiException;
 
@@ -38,6 +40,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DecisionUtilisationCreditService {
 
+    private final DelaiValidationDouane delaiValidationDouane;
     private final DecisionUtilisationCreditRepository decisionRepository;
     private final UtilisationCreditRepository utilisationRepository;
     private final UtilisateurRepository utilisateurRepository;
@@ -82,6 +85,8 @@ public class DecisionUtilisationCreditService {
                         .orElse(null);
                 if (utilisation != null && utilisation.getStatut() == StatutUtilisation.INCOMPLETE) {
                     utilisation.setStatut(StatutUtilisation.A_RECONTROLER);
+                    // Circuit « Trésor », douane : après un rejet, le bulletin repasse devant la Douane.
+                    delaiValidationDouane.ouvrir(utilisation);
                     utilisationRepository.save(utilisation);
                     workflowNotificationHelper.utilisationRejetTempResolu(utilisation, user);
                 }
@@ -113,11 +118,8 @@ public class DecisionUtilisationCreditService {
 
         UtilisationCredit utilisation = utilisationRepository.findById(utilisationCreditId)
                 .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND, "Utilisation de crédit non trouvée: " + utilisationCreditId));
-        if (utilisation.circuitTresor() && role != Role.DGTCP) {
-            // Circuit « Trésor » : les autres membres sont notifiés ; la Douane n'intervient que sur
-            // demande de correction du Trésor.
-            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                    "Le Trésor instruit seul ce dossier : " + role + " en est informé, sans décision à poser");
+        if (utilisation.circuitTresor()) {
+            assertDecisionCircuitTresor(utilisation, role, decision);
         }
 
         Set<StatutUtilisation> decisionInterdits = EnumSet.of(
@@ -170,6 +172,7 @@ public class DecisionUtilisationCreditService {
             entity.setRejetTempStatus(RejetTempStatus.OUVERT);
             entity.setRejetTempResolvedAt(null);
             utilisation.setStatut(StatutUtilisation.INCOMPLETE);
+            delaiValidationDouane.ouvrir(utilisation);
         } else {
             entity.getDocumentsDemandes().clear();
             entity.setRejetTempStatus(RejetTempStatus.RESOLU);
@@ -188,6 +191,39 @@ public class DecisionUtilisationCreditService {
         }
 
         return toDto(entity);
+    }
+
+    /**
+     * Circuit « Trésor » (note de service du 23/12/2026) : chacun ne demande des pièces qu'à son étape —
+     * la Douane tant que le bulletin attend sa validation, la DGI sur une liquidation de TVA à viser, la
+     * DGTCP sur le reste. Les visas de la Douane et de la DGI ont leurs propres routes.
+     */
+    private static void assertDecisionCircuitTresor(UtilisationCredit utilisation, Role role,
+                                                    DecisionCorrectionType decision) {
+        boolean attendLaDouane = DelaiValidationDouane.attendLaDouane(utilisation);
+        if (role == Role.DGTCP) {
+            if (attendLaDouane) {
+                throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
+                        "Le bulletin attend la validation de la Douane : le Trésor prend le dossier en charge ensuite");
+            }
+            return;
+        }
+        boolean douane = utilisation.getType() == TypeUtilisation.DOUANIER;
+        if (role != (douane ? Role.DGD : Role.DGI)) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    role + " est informée de ce dossier, sans décision à poser");
+        }
+        boolean sonEtape = douane ? attendLaDouane : utilisation.getStatut() == StatutUtilisation.VALIDEE;
+        if (!sonEtape) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "Ce dossier n'attend pas " + (douane ? "la Douane" : "la DGI")
+                            + ". Statut actuel : " + utilisation.getStatut());
+        }
+        if (decision == DecisionCorrectionType.VISA) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION, douane
+                    ? "Validation du bulletin : veuillez utiliser POST /{id}/validation-dgd"
+                    : "Visa de la DGI : veuillez utiliser POST /{id}/visa-dgi");
+        }
     }
 
     @Transactional(readOnly = true)

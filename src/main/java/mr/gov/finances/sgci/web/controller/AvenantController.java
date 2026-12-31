@@ -90,9 +90,9 @@ public class AvenantController {
         return service.valider(id, motif, user);
     }
 
-    /** Rejet par la DGTCP à l'examen, ou par le Président à la validation. Motif obligatoire. */
+    /** Rejet par le Président (ou l'administrateur qui le supplée), après l'examen de la DGTCP. Motif obligatoire. */
     @PostMapping("/{id}/rejet")
-    @PreAuthorize("hasAnyAuthority('modification.dgtcp.analyze', 'modification.president.reject', 'modification.admin_override')")
+    @PreAuthorize("hasAnyAuthority('modification.president.reject', 'modification.admin_override')")
     public AvenantDto rejeter(@PathVariable Long id, @RequestParam String motif,
                               @AuthenticationPrincipal AuthenticatedUser user) {
         return service.rejeter(id, motif, user);

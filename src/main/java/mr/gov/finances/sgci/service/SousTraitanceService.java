@@ -280,7 +280,7 @@ public class SousTraitanceService {
 
         Entreprise sousTraitantEntreprise = null;
         if (nif != null) {
-            sousTraitantEntreprise = entrepriseRepository.findByNif(nif).orElse(null);
+            sousTraitantEntreprise = entrepriseRepository.rechercherParNif(nif).orElse(null);
         }
         if (sousTraitantEntreprise == null) {
             sousTraitantEntreprise = Entreprise.builder()

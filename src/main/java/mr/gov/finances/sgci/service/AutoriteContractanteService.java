@@ -37,6 +37,10 @@ public class AutoriteContractanteService {
         if (dto.getCode() != null && repository.existsByCode(dto.getCode())) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT, "Une autorité contractante avec ce code existe déjà");
         }
+        String nom = nomCompare(dto.getNom());
+        if (!nom.isEmpty() && repository.findAll().stream().anyMatch(a -> nom.equals(nomCompare(a.getNom())))) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT, "Une autorité contractante porte déjà ce nom");
+        }
         AutoriteContractante entity = AutoriteContractante.builder()
                 .nom(dto.getNom())
                 .code(dto.getCode())
@@ -62,6 +66,13 @@ public class AutoriteContractanteService {
         AutoriteContractanteDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "AutoriteContractante", String.valueOf(id), result);
         return result;
+    }
+
+    /** Nom sans accents, casse ni ponctuation, pour reconnaître deux écritures du même. */
+    static String nomCompare(String nom) {
+        return nom == null ? "" : java.text.Normalizer.normalize(nom, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
 
     @Transactional

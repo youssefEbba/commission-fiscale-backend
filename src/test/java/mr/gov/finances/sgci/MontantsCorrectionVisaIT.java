@@ -122,19 +122,38 @@ class MontantsCorrectionVisaIT {
                 .as("le montant retenu par la DGD ne bouge pas").isEqualByComparingTo("900");
     }
 
-    // ── la DGI, quand il n'y a qu'un crédit intérieur ──────────────────────────────────────────
+    // ── un crédit seulement intérieur : la DGD d'abord aussi (note de service du 23/12/2026, P2) ──
 
     @Test
     @Transactional
-    void sansCreditExterieurCEstLaDgiQuiSaisit() {
-        DemandeCorrection d = demande("0", "500", "CREDIT_INTERIEUR");
+    void sansCreditExterieurLaDgdViseAussiEnPremierEtSaisit() {
+        DemandeCorrection d = demande("0", "500", "OFFRE_FISCALE_CORRIGEE");
 
+        assertThatThrownBy(() -> service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null, dgi))
+                .isInstanceOf(ApiException.class).hasMessageContaining("DGD est requis en premier");
         service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null,
-                BigDecimal.ZERO, new BigDecimal("420"), dgi);
+                BigDecimal.ZERO, new BigDecimal("420"), dgd);
 
         DemandeCorrection apres = demandeRepository.findById(d.getId()).orElseThrow();
         assertThat(apres.getCreditInterieur()).isEqualByComparingTo("420");
         assertThat(apres.getCreditInterieurDeclare()).isEqualByComparingTo("500");
+        service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null, dgi);
+    }
+
+    @Test
+    @Transactional
+    void uneDemandeDejaCorrigeeParLaDgiGardeLaRegleAnterieure() {
+        DemandeCorrection d = demande("0", "500", "CREDIT_INTERIEUR");
+        DecisionCorrection visaDgi = decisionRepository.saveAndFlush(DecisionCorrection.builder()
+                .demandeCorrection(d).role(Role.DGI).decision(DecisionCorrectionType.VISA).dateDecision(Instant.now())
+                .creditExterieurRetenu(BigDecimal.ZERO).creditInterieurRetenu(new BigDecimal("420"))
+                .utilisateur(utilisateurRepository.findByUsername("dgi").orElseThrow()).build());
+        d.getDecisions().add(visaDgi);
+
+        // Ni offre corrigée ni montants redemandés à la DGD.
+        service.saveDecision(d.getId(), DecisionCorrectionType.VISA, null, null, dgd);
+        assertThat(service.visaStatuts(d.getId())).filteredOn(v -> v.getRole() == Role.DGD).singleElement()
+                .satisfies(v -> assertThat(v.isPose()).isTrue());
     }
 
     // ── la cohérence des montants ──────────────────────────────────────────────────────────────

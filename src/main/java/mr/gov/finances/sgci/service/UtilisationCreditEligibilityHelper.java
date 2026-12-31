@@ -77,6 +77,10 @@ public class UtilisationCreditEligibilityHelper {
                 motifs.add("Le crédit doit être OUVERT ou MODIFIE pour créer une utilisation (statut actuel: "
                         + statut + ")");
             }
+            if (certificat.getEntreprise() == null) {
+                motifs.add("L'entreprise titulaire n'est pas encore rattachée à ce crédit repris de l'ancienne "
+                        + "application : rattachez-la avant toute utilisation");
+            }
             if (expire) {
                 motifs.add("Date de validité du certificat dépassée");
             }

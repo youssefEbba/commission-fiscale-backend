@@ -267,6 +267,31 @@ class CommissionRelaisAccesIT {
                 .isEqualTo(StatutReclamationCorrection.ANNULEE);
     }
 
+    @Test
+    @Transactional
+    void laDgtcpSeuleTraiteUneReclamation() throws Exception {
+        // Note de service du 23/12/2026, P2 : acceptée ou rejetée, la réclamation revient à la DGTCP.
+        DemandeCorrection demande = maDemande();
+        ReclamationDemandeCorrection rec = reclamationRepository.saveAndFlush(
+                ReclamationDemandeCorrection.builder()
+                        .demandeCorrection(demande)
+                        .utilisateur(compteAc)
+                        .texte("Réclamation de l'autorité")
+                        .statut(StatutReclamationCorrection.SOUMISE)
+                        .dateCreation(Instant.now())
+                        .pieceJointeChemin("/api/local-files/reclamation-" + System.nanoTime() + ".pdf")
+                        .pieceJointeNomFichier("reclamation.pdf")
+                        .build());
+        var reponse = new org.springframework.mock.web.MockMultipartFile("file", "reponse.pdf", "application/pdf",
+                "%PDF-1.4".getBytes());
+
+        assertThatThrownBy(() -> reclamationService.traiter(demande.getId(), rec.getId(), false, "Hors délai",
+                reponse, compte("president")))
+                .isInstanceOf(ApiException.class).hasMessageContaining("DGTCP");
+        assertThat(reclamationService.traiter(demande.getId(), rec.getId(), false, "Hors délai",
+                reponse, compte("dgtcp")).getStatut()).isEqualTo(StatutReclamationCorrection.REJETEE);
+    }
+
     // ── la même règle pour l'entreprise ────────────────────────────────────────────────────────
 
     @Test
@@ -351,5 +376,10 @@ class CommissionRelaisAccesIT {
                 .statut(StatutCertificat.OUVERT)
                 .entreprise(entreprise)
                 .build());
+    }
+
+    private AuthenticatedUser compte(String username) {
+        Utilisateur u = utilisateurRepository.findByUsername(username).orElseThrow();
+        return new AuthenticatedUser(u.getId(), u.getUsername(), u.getRole());
     }
 }

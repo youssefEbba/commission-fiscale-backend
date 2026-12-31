@@ -25,6 +25,10 @@ public class UtilisationTvaService {
         return operations.deposerQuittanceDgi(id, numeroQuittance, dateQuittance, montant, file, user);
     }
 
+    public UtilisationCreditDto viserLiquidationDgi(Long id, String motif, AuthenticatedUser user) {
+        return operations.viserLiquidationDgi(id, motif, user);
+    }
+
     public UtilisationCreditDto apurerTVAInterieure(Long id, ApurerTVAInterieureRequest request, AuthenticatedUser user) {
         return operations.apurerTVAInterieure(id, request, user);
     }

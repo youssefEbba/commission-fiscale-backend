@@ -198,7 +198,7 @@ class EcransIncompletsIT {
     @Transactional
     void unAvenantPrisEnChargeNeSeRetirePlus() {
         AvenantDto a = avenantService.deposer(depotAvenant(), compte("entreprise"));
-        avenantService.rejeter(a.getId(), "Pièces manquantes", compte("dgtcp"));
+        avenantService.prendreEnCharge(a.getId(), null, compte("dgtcp"));
         assertThatThrownBy(() -> avenantService.retirer(a.getId(), null, compte("entreprise")))
                 .isInstanceOf(ApiException.class);
     }

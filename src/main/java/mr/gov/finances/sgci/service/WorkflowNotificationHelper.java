@@ -298,7 +298,7 @@ public class WorkflowNotificationHelper {
         boolean douane = estDouane(u);
         WorkflowEventCode event = eventOverride != null ? eventOverride : mapUtilStatutEvent(douane, statut);
         List<Role> roles = u.circuitTresor()
-                ? resolveUtilRolesCircuitTresor(statut)
+                ? resolveUtilRolesCircuitTresor(douane, statut)
                 : resolveUtilRoles(douane, statut);
         // Circuit « Trésor » : la transmission s'adresse au signataire, et les pièces restent
         // fermées à l'entreprise jusqu'à la signature ; elle est informée à l'émission.
@@ -314,9 +314,45 @@ public class WorkflowNotificationHelper {
                 .messageOverride(u.circuitTresor() ? messageUtilCircuitTresor(u, douane, statut) : null)
                 .build());
         if (u.circuitTresor() && "DEMANDEE".equals(statut)) {
-            signalerAuTresor(event, "UtilisationCredit", u.getId(), utilisationLabel(u), actor, statut,
-                    (douane ? "Utilisation douane " : "Utilisation TVA intérieure ") + utilisationLabel(u));
+            if (douane) {
+                dispatcher.dispatch(event, WorkflowNotificationContext.builder()
+                        .entityType("UtilisationCredit")
+                        .entityId(u.getId())
+                        .dossierLabel(utilisationLabel(u))
+                        .actor(actor)
+                        .newStatus(statut)
+                        .roleRecipients(List.of(Role.DGD))
+                        .messageOverride("Bulletin de liquidation à valider sous 48 heures — utilisation douane "
+                                + utilisationLabel(u))
+                        .build());
+            } else {
+                signalerAuTresor(event, "UtilisationCredit", u.getId(), utilisationLabel(u), actor, statut,
+                        "Utilisation TVA intérieure " + utilisationLabel(u));
+            }
         }
+    }
+
+    /**
+     * Circuit « Trésor », douane : le bulletin est validé, la main passe au Trésor. La Douane est aussi
+     * avertie quand le système a validé à sa place.
+     */
+    public void utilisationBulletinValide(UtilisationCredit u, AuthenticatedUser actor, boolean automatique) {
+        if (u == null) {
+            return;
+        }
+        String dossier = "utilisation douane " + utilisationLabel(u);
+        dispatcher.dispatch(WorkflowEventCode.UTIL_DOUANE_VISA_DGD, WorkflowNotificationContext.builder()
+                .entityType("UtilisationCredit")
+                .entityId(u.getId())
+                .dossierLabel(utilisationLabel(u))
+                .actor(actor)
+                .newStatus(u.getStatut() != null ? u.getStatut().name() : null)
+                .entrepriseId(u.getEntreprise() != null ? u.getEntreprise().getId() : null)
+                .roleRecipients(automatique ? List.of(Role.DGTCP, Role.DGD) : List.of(Role.DGTCP))
+                .messageOverride(automatique
+                        ? "Bulletin validé automatiquement, délai de la Douane dépassé : à prendre en charge par le Trésor — " + dossier
+                        : "Bulletin validé par la Douane, à prendre en charge par le Trésor — " + dossier)
+                .build());
     }
 
     /**
@@ -344,15 +380,19 @@ public class WorkflowNotificationHelper {
     }
 
     /**
-     * Circuit « Trésor » : les membres sont informés du dépôt et de la signature ; la DGTCP agit
-     * seule entre les deux. L'aller-retour avec la Douane passe par {@link #utilisationCorrectionDgd}.
+     * Circuit « Trésor » : les membres sont informés du dépôt et de la signature ; celui qui doit agir
+     * reçoit son propre message. L'aller-retour avec la Douane passe par {@link #utilisationCorrectionDgd}.
      */
-    private List<Role> resolveUtilRolesCircuitTresor(String statut) {
+    private List<Role> resolveUtilRolesCircuitTresor(boolean douane, String statut) {
         if (statut == null) {
             return List.of();
         }
         return switch (statut) {
-            case "DEMANDEE" -> MEMBRES_INFORMES_DU_DEPOT;
+            // En douane la DGD n'est pas « informée » : elle valide le bulletin.
+            case "DEMANDEE" -> douane ? List.of(Role.DGI, Role.DGB, Role.DGTCP) : MEMBRES_INFORMES_DU_DEPOT;
+            // TVA intérieure : validée par le Trésor, la DGI vise ; visée, le Trésor saisit la quittance.
+            case "VALIDEE" -> douane ? List.of() : List.of(Role.DGI);
+            case "VISE" -> douane ? List.of() : List.of(Role.DGTCP);
             case "CERTIFICAT_EMIS" -> MEMBRES_INFORMES;
             // Le chèque saisi, la DGTCP enregistre ses quittances.
             case "CHEQUE_SAISI" -> List.of(Role.DGTCP);
@@ -368,7 +408,11 @@ public class WorkflowNotificationHelper {
             return null;
         }
         return switch (statut) {
-            case "DEMANDEE" -> "Pour information : " + dossier + " déposée, instruite par le Trésor";
+            case "DEMANDEE" -> "Pour information : " + dossier + (douane
+                    ? " déposée, en attente de la validation du bulletin par la Douane"
+                    : " déposée, instruite par le Trésor");
+            case "VALIDEE" -> douane ? null : "Liquidation de TVA à viser par la DGI — " + dossier;
+            case "VISE" -> douane ? null : "Liquidation de TVA visée par la DGI, quittance à saisir par le Trésor — " + dossier;
             case "TRANSMISE_AU_PRESIDENT" ->
                     "Certificat d'utilisation et quittances transmis par le Trésor, à signer — " + dossier;
             case "CERTIFICAT_EMIS" ->

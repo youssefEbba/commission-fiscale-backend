@@ -166,7 +166,8 @@ public class CertificatCreditService {
         }
         Entreprise e = c.getEntreprise();
         if (e == null) {
-            return false;
+            // Crédit repris sans entreprise rattachée : il se retrouve par le NIF de son relevé.
+            return matchesText(critere, c.getNifArchive());
         }
         return matchesText(critere, e.getRaisonSociale()) || matchesText(critere, e.getNif());
     }
@@ -1646,6 +1647,8 @@ public class CertificatCreditService {
                 .circuitTresor(c.circuitTresor())
                 .entrepriseId(e != null ? e.getId() : null)
                 .entrepriseRaisonSociale(e != null ? e.getRaisonSociale() : null)
+                .nifArchive(c.getNifArchive())
+                .entitesManquantes(RattachementsManquants.de(c))
                 .demandeCorrectionId(demandeCorrectionId)
                 .demandeCorrectionReference(c.getDemandeCorrection() != null
                         ? (c.getDemandeCorrection().getReference() != null

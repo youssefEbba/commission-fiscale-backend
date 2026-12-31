@@ -126,6 +126,8 @@ public class SeedRbac {
 
         createPermission("archive.import",
                 "Reprendre un relevé de crédit d'impôt de l'ancienne application");
+        createPermission("archive.rattacher",
+                "Rattacher l'entreprise, l'autorité, la convention ou le marché d'un crédit repris");
 
         createPermission("utilisation.douane.submit", "Soumettre une demande d'utilisation Douane");
         createPermission("utilisation.douane.document.upload", "Déposer les pièces import");
@@ -143,7 +145,7 @@ public class SeedRbac {
         createPermission("utilisation.douane.dgtcp.transmettre.president",
                 "Contrôler le dossier (bulletin visé, chèque certifié) et le transmettre au Président");
         createPermission("utilisation.douane.dgtcp.quittances", "Saisir les quittances Trésor");
-        // Circuit « Trésor » (décembre 2026) : la DGTCP instruit seule, la Douane corrige à sa demande.
+        // Circuit « Trésor » (décembre 2026) : la DGTCP instruit après la validation du bulletin par la Douane, qui corrige à sa demande.
         createPermission("utilisation.douane.dgtcp.correction.demander",
                 "Demander une correction à la Douane (droits complémentaires)");
         createPermission("utilisation.douane.dgd.correction",
@@ -583,6 +585,9 @@ public class SeedRbac {
         // Président : accès complet (toutes les permissions enregistrées)
         assignAllPermissions(Role.PRESIDENT);
 
+        // Crédits repris de l'ancienne application : le Trésor, qui les gère, rattache ce qui leur manque.
+        assign(Role.DGTCP, "archive.rattacher");
+
         assign(Role.DGTCP,
                 "signature.manage",
                 "convention.view.all",
@@ -697,6 +702,7 @@ public class SeedRbac {
             "utilisation.certificat.admin_override",
             "archivage.view",
             "archive.import",
+            "archive.rattacher",
             // Reprise d'archive : l'administrateur doit pouvoir créer à la volée les entités
             // manquantes (bailleur → convention → marché) auxquelles rattacher le dossier importé.
             "bailleur.create",

@@ -35,7 +35,8 @@ public class UtilisationCreditWorkflow {
             // du bulletin tant que l'entreprise n'a pas saisi le chèque.
             // Circuit « Trésor » : sans part à payer, la DGTCP saisit ses quittances dès la liquidation
             // validée (VISE → QUITTANCES_ENREGISTREES), sans l'étape « envoi au Trésor ».
-            Map.entry(VISE, EnumSet.of(VISE, INCOMPLETE, CHEQUE_SAISI, QUITTANCES_ENREGISTREES, VALIDEE, LIQUIDEE, REJETEE, CLOTUREE)),
+            // TVA intérieure, circuit « Trésor » : visa de la DGI posé, la DGTCP saisit la quittance DGI.
+            Map.entry(VISE, EnumSet.of(VISE, INCOMPLETE, CHEQUE_SAISI, QUITTANCES_ENREGISTREES, QUITTANCE_DGI_ENREGISTREE, VALIDEE, LIQUIDEE, REJETEE, CLOTUREE)),
             // Nouveau workflow douane — EN_CONTROLE_DGD peut se ré-annoter (auto-transition DGD)
             // CHEQUE_SAISI reste atteignable depuis EN_CONTROLE_DGD pour les dossiers antérieurs à
             // l'introduction de VISE ; le service exige alors qu'un visa DGD existe.
@@ -54,7 +55,8 @@ public class UtilisationCreditWorkflow {
             // depuis VALIDEE pour les parcours antérieurs ; les services exigent, eux, la quittance.
             // Depuis le 23/11/2026 la quittance DGI suit directement la validation ; CERTIFICAT_EMIS
             // reste atteignable pour les dossiers engagés sous l'ancien ordre.
-            Map.entry(VALIDEE, EnumSet.of(QUITTANCE_DGI_ENREGISTREE, CERTIFICAT_EMIS, LIQUIDEE, APUREE, REJETEE, CLOTUREE)),
+            // Circuit « Trésor » : la DGI vise la liquidation (VALIDEE → VISE) avant la quittance.
+            Map.entry(VALIDEE, EnumSet.of(VISE, QUITTANCE_DGI_ENREGISTREE, CERTIFICAT_EMIS, LIQUIDEE, APUREE, REJETEE, CLOTUREE)),
             // Auto-transition autorisée : un dépôt de quittance peut en remplacer un précédent.
             Map.entry(QUITTANCE_DGI_ENREGISTREE,
                     EnumSet.of(QUITTANCE_DGI_ENREGISTREE, APUREE, REJETEE, CLOTUREE)),

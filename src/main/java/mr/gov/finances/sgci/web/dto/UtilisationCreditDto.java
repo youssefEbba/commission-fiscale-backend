@@ -59,6 +59,15 @@ public class UtilisationCreditDto {
     /** Circuit « Trésor » : motif et date de la dernière demande de correction adressée à la Douane. */
     private String motifCorrectionDgd;
     private Instant dateDemandeCorrectionDgd;
+    /** Circuit « Trésor », douane : échéance de la Douane pour valider le bulletin, puis sa validation. */
+    private Instant dateLimiteValidationDgd;
+    private Instant dateValidationDgd;
+    private String validationDgdPar;
+    /** {@code true} : validé par le système, la Douane ne s'étant pas prononcée dans le délai. */
+    private Boolean validationDgdAutomatique;
+    /** Circuit « Trésor », TVA intérieure : visa de la DGI sur la liquidation. */
+    private Instant dateVisaDgi;
+    private String visaDgiPar;
     /** Rejet définitif : motif et date, affichés sur le dossier. */
     private String motifRejet;
     private Instant dateRejet;

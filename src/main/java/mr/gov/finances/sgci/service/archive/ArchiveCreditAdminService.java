@@ -11,10 +11,7 @@ import mr.gov.finances.sgci.domain.entity.Entreprise;
 import mr.gov.finances.sgci.domain.entity.Marche;
 import mr.gov.finances.sgci.domain.enums.AuditAction;
 import mr.gov.finances.sgci.domain.enums.Role;
-import mr.gov.finances.sgci.repository.AutoriteContractanteRepository;
 import mr.gov.finances.sgci.repository.CertificatCreditRepository;
-import mr.gov.finances.sgci.repository.ConventionRepository;
-import mr.gov.finances.sgci.repository.EntrepriseRepository;
 import mr.gov.finances.sgci.repository.LotImportArchiveCreditRepository;
 import mr.gov.finances.sgci.repository.MarcheRepository;
 import mr.gov.finances.sgci.repository.UtilisationCreditRepository;
@@ -51,9 +48,7 @@ import java.util.Map;
 public class ArchiveCreditAdminService {
 
     private final CertificatCreditRepository certificatRepository;
-    private final EntrepriseRepository entrepriseRepository;
-    private final AutoriteContractanteRepository autoriteRepository;
-    private final ConventionRepository conventionRepository;
+    private final RattachementArchiveService rattachementService;
     private final MarcheRepository marcheRepository;
     private final UtilisationCreditRepository utilisationRepository;
     private final LotImportArchiveCreditRepository lotCreditRepository;
@@ -92,27 +87,15 @@ public class ArchiveCreditAdminService {
                     "Ce crédit n'a pas de demande d'archive à corriger.");
         }
 
-        Entreprise entreprise = entrepriseRepository.findById(req.getEntrepriseId())
-                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
-                        "Entreprise non trouvée : " + req.getEntrepriseId()));
-        AutoriteContractante autorite = autoriteRepository.findById(req.getAutoriteContractanteId())
-                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
-                        "Autorité contractante non trouvée : " + req.getAutoriteContractanteId()));
-        Convention convention = conventionRepository.findById(req.getConventionId())
-                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
-                        "Convention non trouvée : " + req.getConventionId()));
-        if (!convention.relieeA(autorite.getId())) {
-            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
-                    "La convention « " + convention.getReference() + " » n'est pas rattachée à l'autorité contractante choisie.");
-        }
-        Marche marche = req.getMarcheId() == null ? null : marcheRepository.findById(req.getMarcheId())
-                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
-                        "Marché non trouvé : " + req.getMarcheId()));
-        if (marche != null && marche.getDemandeCorrection() != null
-                && !marche.getDemandeCorrection().getId().equals(demande.getId())) {
-            throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "Le marché « " + marche.getNumeroMarche() + " » est déjà rattaché à un autre dossier.");
-        }
+        // Une entité absente de la demande reste celle du crédit : un crédit repris peut ne pas l'avoir encore.
+        Entreprise entreprise = req.getEntrepriseId() != null
+                ? rattachementService.entreprise(req.getEntrepriseId()) : certificat.getEntreprise();
+        AutoriteContractante autorite = req.getAutoriteContractanteId() != null
+                ? rattachementService.autorite(req.getAutoriteContractanteId()) : demande.getAutoriteContractante();
+        Convention convention = req.getConventionId() != null
+                ? rattachementService.convention(req.getConventionId()) : demande.getConvention();
+        Marche marche = rattachementService.marche(req.getMarcheId());
+        rattachementService.verifierCoherence(demande, autorite, convention, marche);
 
         Map<String, Object> avant = rattachement(certificat);
 
@@ -126,10 +109,12 @@ public class ArchiveCreditAdminService {
         Marche actuel = marcheRepository.findByDemandeCorrectionId(demande.getId()).orElse(null);
         if (actuel != null && (marche == null || !actuel.getId().equals(marche.getId()))) {
             actuel.setDemandeCorrection(null);
+            demande.setMarche(null);
             marcheRepository.saveAndFlush(actuel);
         }
         if (marche != null) {
             marche.setDemandeCorrection(demande);
+            demande.setMarche(marche);
             if (marche.getConvention() == null) {
                 marche.setConvention(convention);
             }

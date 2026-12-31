@@ -76,8 +76,9 @@ public abstract class UtilisationCredit {
 
     /**
      * {@code TRUE} : dossier instruit selon le circuit « Trésor » (notes du client, décembre 2026).
-     * La DGTCP instruit seule ; la Douane n'intervient qu'à sa demande (droits complémentaires) ; la
-     * DGTCP saisit les quittances, débite le crédit, génère le certificat d'utilisation et transmet
+     * En douane, la DGD valide d'abord le bulletin (48 heures, sinon validation automatique), puis la
+     * DGTCP instruit et peut lui demander une correction ; en TVA intérieure, la DGI vise la
+     * liquidation avant l'apurement (note de service du 23/12/2026). La DGTCP saisit les quittances, débite le crédit, génère le certificat d'utilisation et transmet
      * le tout au Président, dont la signature rend les pièces visibles à l'entreprise.
      *
      * <p>Posé au dépôt. {@code null} ou {@code FALSE} : dossier déposé avant ce circuit, qui finit
@@ -96,6 +97,30 @@ public abstract class UtilisationCredit {
 
     @Column(name = "date_demande_correction_dgd")
     private Instant dateDemandeCorrectionDgd;
+
+    /**
+     * Circuit « Trésor », douane : la Douane valide le bulletin avant la prise en charge par le Trésor
+     * (note de service du 23/12/2026, P5). Passé cette échéance, le système valide à sa place.
+     */
+    @Column(name = "date_limite_validation_dgd")
+    private Instant dateLimiteValidationDgd;
+
+    @Column(name = "date_validation_dgd")
+    private Instant dateValidationDgd;
+
+    /** Nom de l'agent qui a validé ; {@code null} pour une validation automatique. */
+    @Column(name = "validation_dgd_par")
+    private String validationDgdPar;
+
+    @Column(name = "validation_dgd_automatique")
+    private Boolean validationDgdAutomatique;
+
+    /** Circuit « Trésor », TVA intérieure : visa de la DGI, obligatoire avant la quittance et l'apurement (P6). */
+    @Column(name = "date_visa_dgi")
+    private Instant dateVisaDgi;
+
+    @Column(name = "visa_dgi_par")
+    private String visaDgiPar;
 
     /** Rejet définitif : motif obligatoire, lu par l'entreprise sur son dossier (recette, R23). */
     @Column(name = "motif_rejet", length = 1000)
@@ -145,6 +170,6 @@ public abstract class UtilisationCredit {
     private CertificatCredit certificatCredit;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "entreprise_id", nullable = false)
+    @JoinColumn(name = "entreprise_id")   // vide sur une utilisation reprise d'un crédit encore sans entreprise
     private Entreprise entreprise;
 }

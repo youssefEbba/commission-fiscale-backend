@@ -44,6 +44,20 @@ class SecuriteConnexionIT {
     @Autowired private UtilisateurRepository utilisateurRepository;
     @Autowired private PasswordEncoder passwordEncoder;
 
+    /** Deux comptes sur la même adresse, ou une demande déjà faite : même réponse qu'une adresse inconnue. */
+    @Test
+    void laDemandeDeMotDePasseNeDitRienDeLAdresse() {
+        String adresse = "partagee-" + System.nanoTime() + "@example.mr";
+        for (int i = 0; i < 2; i++) {
+            utilisateurRepository.save(Utilisateur.builder().username("p" + i + "-" + System.nanoTime())
+                    .passwordHash(passwordEncoder.encode(BON)).role(Role.ENTREPRISE).email(adresse).actif(true).build());
+        }
+        String inconnue = passwordResetService.submitRequest("personne-" + System.nanoTime() + "@example.mr").getMessage();
+        assertThat(passwordResetService.submitRequest(adresse).getMessage()).isEqualTo(inconnue);
+        assertThat(passwordResetService.submitRequest(adresse).getMessage()).isEqualTo(inconnue);
+        assertThat(passwordResetService.listRequests(null)).filteredOn(d -> adresse.equals(d.getEmail())).hasSize(2);
+    }
+
     @Test
     void apresCinqEchecsLeCompteEstBloqueMemeAvecLeBonMotDePasse() {
         String compte = nouveauCompte(true);

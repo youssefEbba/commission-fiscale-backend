@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import mr.gov.finances.sgci.domain.entity.CertificatCredit;
 import mr.gov.finances.sgci.domain.entity.Entreprise;
 import mr.gov.finances.sgci.domain.entity.LigneBulletinLiquidation;
+import mr.gov.finances.sgci.domain.circuit.DelaiValidationDouane;
 import mr.gov.finances.sgci.domain.entity.DocumentUtilisationCredit;
 import mr.gov.finances.sgci.domain.entity.QuittanceDgi;
 import mr.gov.finances.sgci.domain.entity.QuittanceTresor;
@@ -94,6 +95,9 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class UtilisationCreditOperations {
 
+    private static final String ATTENTE_VALIDATION_DOUANE = "Le bulletin attend la validation de la Douane "
+            + "(48 heures au plus) : le Trésor prend le dossier en charge ensuite";
+
     private final UtilisationCreditRepository repository;
     private final VisibiliteDocumentService visibiliteDocumentService;
     private final CertificatCreditRepository certificatRepository;
@@ -118,6 +122,7 @@ public class UtilisationCreditOperations {
     private final ReferenceSequenceGenerator referenceSequenceGenerator;
     private final mr.gov.finances.sgci.service.NumerotationDossiersService numerotation;
     private final mr.gov.finances.sgci.domain.circuit.CircuitTresorActivation circuitTresorActivation;
+    private final DelaiValidationDouane delaiValidationDouane;
 
     @Transactional(readOnly = true)
     public List<UtilisationCreditDto> findAll() {
@@ -426,6 +431,7 @@ public class UtilisationCreditOperations {
             brouillon = true;
             entity.setStatut(StatutUtilisation.BROUILLON);
             entity.setCircuitTresor(null);
+            delaiValidationDouane.ouvrir(entity);
             entity = repository.save(entity);
         }
         // Déposée : elle prend son rang dans le crédit (UT 3/52/2026). Un brouillon le recevra à sa soumission.
@@ -534,6 +540,8 @@ public class UtilisationCreditOperations {
         entity.setStatut(StatutUtilisation.DEMANDEE);
         // Tout dépôt suit désormais le circuit « Trésor » ; seuls les dossiers déjà déposés gardent l'ancien.
         entity.setCircuitTresor(circuitTresorActivation.marqueurDepot());
+        // La Douane a 48 heures, à compter du dépôt, pour valider le bulletin.
+        delaiValidationDouane.ouvrir(entity);
         // Déposée maintenant : la date du brouillon n'est pas celle du dépôt (récépissé, reporting).
         entity.setDateDemande(java.time.Instant.now());
         entity = repository.save(entity);
@@ -634,6 +642,8 @@ public class UtilisationCreditOperations {
             }
         }
 
+        // Contenu modifié : la Douane dispose à nouveau de tout son délai sur ce qu'elle doit valider.
+        delaiValidationDouane.ouvrir(entity);
         entity = repository.save(entity);
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
@@ -764,7 +774,7 @@ public class UtilisationCreditOperations {
         Role saisissant = entity.circuitTresor() ? Role.DGTCP : Role.DGI;
         if (role != saisissant && role != Role.ADMIN_SI) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, entity.circuitTresor()
-                    ? "Le Trésor instruit seul ce dossier : la quittance DGI est saisie par la DGTCP"
+                    ? "La quittance DGI est saisie par la DGTCP, après le visa de la DGI"
                     : "Seule la DGI peut déposer la quittance de TVA intérieure");
         }
 
@@ -773,7 +783,14 @@ public class UtilisationCreditOperations {
         // La quittance suit la validation par la DGTCP ; le certificat viendra après l'apurement.
         // Un dossier engagé sous l'ancien ordre la reçoit, lui, après son certificat.
         boolean ancienOrdre = actuel == StatutUtilisation.CERTIFICAT_EMIS && !entity.creditDebite();
-        if (actuel != StatutUtilisation.VALIDEE && !ancienOrdre && !remplacement) {
+        // Circuit « Trésor » : la DGI vise la liquidation de TVA avant la quittance, donc avant
+        // l'apurement (note de service du 23/12/2026, P6).
+        if (entity.circuitTresor() && actuel == StatutUtilisation.VALIDEE) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.VISA_PREALABLE_MANQUANT,
+                    "Le visa de la DGI sur la liquidation de TVA est requis avant la quittance et l'apurement.");
+        }
+        boolean viseParDgi = entity.circuitTresor() && actuel == StatutUtilisation.VISE;
+        if (actuel != StatutUtilisation.VALIDEE && !viseParDgi && !ancienOrdre && !remplacement) {
             throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
                     "La quittance DGI suppose l'utilisation validée par la DGTCP. Statut actuel : " + actuel);
         }
@@ -1341,6 +1358,7 @@ public class UtilisationCreditOperations {
         u.setStatut(brouillon ? StatutUtilisation.BROUILLON : StatutUtilisation.DEMANDEE);
         // Déposée maintenant : le circuit « Trésor » s'applique. Un brouillon le recevra à sa soumission.
         u.setCircuitTresor(brouillon ? null : circuitTresorActivation.marqueurDepot());
+        delaiValidationDouane.ouvrir(u);
         u.setCertificatCredit(c);
         u.setEntreprise(e);
     }
@@ -1527,6 +1545,145 @@ public class UtilisationCreditOperations {
                 .build());
     }
 
+    // ── Circuit « Trésor » : visas de la Douane et de la DGI (note de service du 23/12/2026) ────
+
+    /**
+     * La Douane vérifie et valide le bulletin de liquidation : le Trésor peut alors prendre le dossier
+     * en charge. L'administrateur peut suppléer la Douane, avec un motif.
+     *
+     * <p>Statut résultant : {@link StatutUtilisation#EN_VERIFICATION}.
+     */
+    @Transactional
+    public UtilisationCreditDto validerBulletinDgd(Long id, String motif, AuthenticatedUser user) {
+        UtilisationDouaniere d = douaneDuCircuitTresor(id);
+        boolean parAdmin = exigerMembreOuAdministrateur(user, Role.DGD, motif,
+                "La validation du bulletin de liquidation revient à la Douane");
+        if (!DelaiValidationDouane.attendLaDouane(d)) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    d.getDateValidationDgd() != null
+                            ? "Le bulletin est déjà validé"
+                            : "Ce dossier n'attend pas la validation de la Douane. Statut actuel : " + d.getStatut());
+        }
+        assertRequiredDocumentsPresent(d);
+        return enregistrerValidationBulletin(d, user, parAdmin, motif);
+    }
+
+    /**
+     * Validation par le système, la Douane ne s'étant pas prononcée dans son délai. Les conditions sont
+     * relues ici : le dossier a pu être validé, rejeté ou modifié depuis qu'il a été listé.
+     *
+     * @return {@code false} si le dossier n'est plus à valider
+     */
+    @Transactional
+    public boolean validerBulletinAutomatiquement(Long id, Instant maintenant) {
+        UtilisationCredit entity = repository.findById(id).orElse(null);
+        if (!(entity instanceof UtilisationDouaniere d) || !delaiValidationDouane.echu(d, maintenant)) {
+            return false;
+        }
+        enregistrerValidationBulletin(d, null, false, null);
+        return true;
+    }
+
+    /** Donne 48 heures entières à la Douane sur les bulletins déposés avant que la règle existe. */
+    @Transactional
+    public int ouvrirDelaisManquants() {
+        List<UtilisationDouaniere> sansEcheance = repository.findBulletinsSansEcheance(DelaiValidationDouane.ATTENTE_DOUANE);
+        sansEcheance.forEach(delaiValidationDouane::ouvrir);
+        return sansEcheance.size();
+    }
+
+    private UtilisationCreditDto enregistrerValidationBulletin(UtilisationDouaniere d, AuthenticatedUser user,
+                                                               boolean parAdmin, String motif) {
+        boolean automatique = user == null;
+        workflow.validateTransition(d.getStatut(), StatutUtilisation.EN_VERIFICATION);
+        d.setDateValidationDgd(Instant.now());
+        d.setValidationDgdPar(nomComplet(user));
+        d.setValidationDgdAutomatique(automatique);
+        d.setStatut(StatutUtilisation.EN_VERIFICATION);
+        UtilisationCredit entity = repository.save(d);
+
+        UtilisationCreditDto result = toDto(entity);
+        if (motif != null && !motif.isBlank()) {
+            auditService.log(parAdmin ? AuditAction.ADMIN_CORRECTION : AuditAction.UPDATE,
+                    "UtilisationCredit", String.valueOf(d.getId()), result, motif.trim());
+        } else {
+            auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(d.getId()),
+                    Map.of("evenement", automatique
+                            ? "Bulletin validé automatiquement : délai de la Douane dépassé"
+                            : "Bulletin validé par la Douane",
+                            "statut", StatutUtilisation.EN_VERIFICATION.name()));
+        }
+        workflowNotificationHelper.utilisationBulletinValide(entity, user, automatique);
+        return result;
+    }
+
+    /**
+     * La DGI vise la liquidation de TVA intérieure (montants, droit à déduction, factures) : visa
+     * obligatoire avant la quittance et l'apurement. L'administrateur peut la suppléer, avec un motif.
+     *
+     * <p>Statut résultant : {@link StatutUtilisation#VISE}.
+     */
+    @Transactional
+    public UtilisationCreditDto viserLiquidationDgi(Long id, String motif, AuthenticatedUser user) {
+        UtilisationCredit entity = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound(ApiErrorCode.RESOURCE_NOT_FOUND,
+                        "Utilisation de crédit non trouvée: " + id));
+        if (!(entity instanceof UtilisationTVAInterieure)) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Cette utilisation n'est pas de type TVA intérieure");
+        }
+        if (!entity.circuitTresor()) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Ce dossier suit l'ancien circuit : la DGI y dépose la quittance, sans visa séparé");
+        }
+        boolean parAdmin = exigerMembreOuAdministrateur(user, Role.DGI, motif,
+                "Le visa de la liquidation de TVA revient à la DGI");
+        if (entity.getStatut() != StatutUtilisation.VALIDEE) {
+            throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
+                    "La DGI vise une liquidation validée par le Trésor. Statut actuel : " + entity.getStatut());
+        }
+        workflow.validateTransition(entity.getStatut(), StatutUtilisation.VISE);
+        entity.setDateVisaDgi(Instant.now());
+        entity.setVisaDgiPar(nomComplet(user));
+        entity.setStatut(StatutUtilisation.VISE);
+        entity = repository.save(entity);
+
+        UtilisationCreditDto result = toDto(entity);
+        if (motif != null && !motif.isBlank()) {
+            auditService.log(parAdmin ? AuditAction.ADMIN_CORRECTION : AuditAction.UPDATE,
+                    "UtilisationCredit", String.valueOf(id), result, motif.trim());
+        } else {
+            auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
+        }
+        notifyUtilisationStatutChange(entity, StatutUtilisation.VISE, user);
+        return result;
+    }
+
+    /** @return {@code true} si l'administrateur agit à la place du membre (motif alors obligatoire) */
+    private static boolean exigerMembreOuAdministrateur(AuthenticatedUser user, Role membre, String motif, String refus) {
+        Role role = user != null ? user.getRole() : null;
+        if (role == membre) {
+            return false;
+        }
+        if (role != Role.ADMIN_SI) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN, refus);
+        }
+        if (motif == null || motif.isBlank()) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Le motif est obligatoire quand l'administrateur agit à la place d'un membre");
+        }
+        return true;
+    }
+
+    private String nomComplet(AuthenticatedUser user) {
+        if (user == null || user.getUserId() == null) {
+            return null;
+        }
+        return utilisateurRepository.findById(user.getUserId())
+                .map(u -> u.getNomComplet() != null && !u.getNomComplet().isBlank() ? u.getNomComplet() : u.getUsername())
+                .orElse(user.getUsername());
+    }
+
     // ── Circuit « Trésor » : instruction de la douane par la DGTCP ─────────────────────────────
 
     /**
@@ -1614,6 +1771,9 @@ public class UtilisationCreditOperations {
         if (user == null || user.getRole() != Role.DGTCP) {
             throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
                     "La validation de la liquidation revient au Trésor");
+        }
+        if (DelaiValidationDouane.attendLaDouane(d)) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE, ATTENTE_VALIDATION_DOUANE);
         }
         if (d.getStatut() != StatutUtilisation.EN_VERIFICATION) {
             throw new ApiException(HttpStatus.CONFLICT.value(), ApiErrorCode.STATUT_INCOMPATIBLE,
@@ -2424,6 +2584,13 @@ public class UtilisationCreditOperations {
             throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
                     "Étape de paiement : veuillez utiliser la route dédiée (envoi au Trésor, quittance DGI)");
         }
+        // Circuit « Trésor », douane : ces deux étapes portent un visa et des totaux que seules leurs
+        // routes enregistrent ; par ici, le Trésor se passerait de la validation de la Douane.
+        if (entity.circuitTresor() && entity.getType() == TypeUtilisation.DOUANIER
+                && (statut == StatutUtilisation.EN_VERIFICATION || statut == StatutUtilisation.VISE)) {
+            throw ApiException.badRequest(ApiErrorCode.BUSINESS_RULE_VIOLATION,
+                    "Étape du bulletin : veuillez utiliser la route dédiée (validation de la Douane, validation du Trésor)");
+        }
         if ((statut == StatutUtilisation.REJETEE || statut == StatutUtilisation.INCOMPLETE) && entity.creditDebite()) {
             throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE,
                     "Le crédit est déjà débité : le Président corrige les montants au lieu de rejeter");
@@ -2443,6 +2610,11 @@ public class UtilisationCreditOperations {
         }
 
         entity.setStatut(statut);
+        if (statut == StatutUtilisation.VALIDEE) {
+            // Nouvelle validation du Trésor : un visa antérieur de la DGI portait sur une autre version.
+            entity.setDateVisaDgi(null);
+            entity.setVisaDgiPar(null);
+        }
         entity = repository.save(entity);
         UtilisationCreditDto result = toDto(entity);
         auditService.log(AuditAction.UPDATE, "UtilisationCredit", String.valueOf(id), result);
@@ -2582,7 +2754,7 @@ public class UtilisationCreditOperations {
         }
 
         if (utilisation.getType() == TypeUtilisation.DOUANIER && utilisation.circuitTresor()) {
-            assertActeurCircuitTresorDouane(to, role);
+            assertActeurCircuitTresorDouane(utilisation, to, role);
             return;
         }
 
@@ -2649,15 +2821,23 @@ public class UtilisationCreditOperations {
     }
 
     /**
-     * Circuit « Trésor », douane : la DGTCP instruit seule. La Douane n'intervient que sur demande,
-     * par {@link #corrigerParDgd}, qui ne passe pas par cette porte.
+     * Circuit « Trésor », douane : la Douane valide le bulletin ({@link #validerBulletinDgd}), puis la
+     * DGTCP instruit. La Douane corrige ensuite sur demande, par {@link #corrigerParDgd}.
      */
-    private void assertActeurCircuitTresorDouane(StatutUtilisation to, Role role) {
+    private void assertActeurCircuitTresorDouane(UtilisationCredit utilisation, StatutUtilisation to, Role role) {
+        if (to == StatutUtilisation.EN_VERIFICATION && role != Role.DGD) {
+            throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
+                    "La Douane valide d'abord le bulletin de liquidation ; le Trésor prend ensuite le dossier en charge");
+        }
+        if (to == StatutUtilisation.REJETEE && role == Role.DGTCP && DelaiValidationDouane.attendLaDouane(utilisation)) {
+            throw ApiException.conflict(ApiErrorCode.STATUT_INCOMPATIBLE, ATTENTE_VALIDATION_DOUANE);
+        }
         switch (to) {
-            case EN_VERIFICATION, VISE, QUITTANCES_ENREGISTREES, LIQUIDEE, TRANSMISE_AU_PRESIDENT, REJETEE -> {
+            case EN_VERIFICATION -> { }
+            case VISE, QUITTANCES_ENREGISTREES, LIQUIDEE, TRANSMISE_AU_PRESIDENT, REJETEE -> {
                 if (role != Role.DGTCP) {
                     throw ApiException.forbidden(ApiErrorCode.ROLE_FORBIDDEN,
-                            "Le Trésor instruit seul ce dossier : cette étape revient à la DGTCP");
+                            "Cette étape revient à la DGTCP");
                 }
             }
             case CERTIFICAT_EMIS -> assertPeutEmettreCertificat(role);
@@ -2707,6 +2887,12 @@ public class UtilisationCreditOperations {
                 .circuitTresor(u.circuitTresor())
                 .motifCorrectionDgd(u.getMotifCorrectionDgd())
                 .dateDemandeCorrectionDgd(u.getDateDemandeCorrectionDgd())
+                .dateLimiteValidationDgd(DelaiValidationDouane.attendLaDouane(u) ? delaiValidationDouane.echeance(u) : null)
+                .dateValidationDgd(u.getDateValidationDgd())
+                .validationDgdPar(u.getValidationDgdPar())
+                .validationDgdAutomatique(u.getValidationDgdAutomatique())
+                .dateVisaDgi(u.getDateVisaDgi())
+                .visaDgiPar(u.getVisaDgiPar())
                 .motifRejet(u.getMotifRejet())
                 .dateRejet(u.getDateRejet())
                 // Portes par la classe mere : les deux branches ont un certificat d'utilisation.

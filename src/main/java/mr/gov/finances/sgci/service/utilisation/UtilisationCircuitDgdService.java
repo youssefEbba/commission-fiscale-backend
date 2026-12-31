@@ -34,6 +34,10 @@ public class UtilisationCircuitDgdService {
         return operations.transmettreAuPresident(id, certificatASigner, user);
     }
 
+    public UtilisationCreditDto validerBulletinDgd(Long id, String motif, AuthenticatedUser user) {
+        return operations.validerBulletinDgd(id, motif, user);
+    }
+
     public UtilisationCreditDto demanderCorrectionDgd(Long id, String motif, AuthenticatedUser user) {
         return operations.demanderCorrectionDgd(id, motif, user);
     }

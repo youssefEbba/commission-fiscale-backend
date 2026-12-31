@@ -282,9 +282,9 @@ public class MainCouranteService {
      * <p>Le visa se lit sur {@code DecisionCorrection}, que le circuit écrit, et aussi sur les
      * drapeaux {@code validationXxx}, que la validation parallèle tient à jour. Ne lire que les
      * drapeaux laissait « à viser » une demande visée par le circuit (anomalie A17). Le séquencement de
-     * {@code VisaRequirementResolver.firstVisaRoleForCorrection} est repris : quand la DGD (crédit
-     * extérieur) ou la DGI (crédit intérieur seul) doit viser en premier, les autres directions
-     * n'ont pas encore la main.
+     * {@code VisaRequirementResolver.firstVisaRoleForCorrection} est repris : la DGD vise en premier,
+     * les autres directions n'ont pas encore la main — sauf sur une demande que la DGI a déjà corrigée
+     * sous la règle antérieure (crédit seulement intérieur).
      */
     private List<LigneMainCouranteDto> demandesAViser(ReportingScope scope, Role role, Instant maintenant) {
         StringBuilder hql = new StringBuilder()
@@ -302,17 +302,11 @@ public class MainCouranteService {
         params.put("role", role);
         params.put("visa", DecisionCorrectionType.VISA);
         if (role != Role.DGD) {
-            hql.append("   and (coalesce(d.creditExterieur, 0) <= 0")
-                    .append("        or exists (select 1 from DecisionCorrection dgd")
-                    .append("                    where dgd.demandeCorrection = d and dgd.role = :dgd")
-                    .append("                      and dgd.decision = :visa))");
+            hql.append("   and exists (select 1 from DecisionCorrection premier")
+                    .append("                where premier.demandeCorrection = d and premier.decision = :visa")
+                    .append("                  and (premier.role = :dgd")
+                    .append("                       or (premier.role = :dgi and premier.creditInterieurRetenu is not null)))");
             params.put("dgd", Role.DGD);
-        }
-        if (role != Role.DGI) {
-            hql.append("   and (coalesce(d.creditExterieur, 0) > 0 or coalesce(d.creditInterieur, 0) <= 0")
-                    .append("        or exists (select 1 from DecisionCorrection dgi")
-                    .append("                    where dgi.demandeCorrection = d and dgi.role = :dgi")
-                    .append("                      and dgi.decision = :visa))");
             params.put("dgi", Role.DGI);
         }
         return lignes(hql.toString(), scope, params, maintenant,

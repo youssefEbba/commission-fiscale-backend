@@ -61,20 +61,21 @@ public class PasswordResetService {
         if (users.isEmpty()) {
             return PasswordResetRequestResponse.builder().message(GENERIC_REQUEST_MESSAGE).build();
         }
-        if (users.size() > 1) {
-            throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "Plusieurs comptes sont associés à cet e-mail. Veuillez contacter l'administrateur.");
+        // Plusieurs comptes partagent parfois l'adresse d'un service : une demande par compte. Une
+        // demande déjà en attente suffit. Dans tous les cas la réponse est la même, sans quoi elle
+        // dirait à n'importe qui que l'adresse a un compte.
+        for (Utilisateur user : users) {
+            if (user.getEmail() == null || user.getEmail().isBlank()
+                    || demandeResetPasswordRepository.existsByUtilisateurIdAndStatut(
+                            user.getId(), StatutDemandeResetPassword.EN_ATTENTE)) {
+                continue;
+            }
+            deposerDemande(user);
         }
-        Utilisateur user = users.get(0);
-        if (user.getEmail() == null || user.getEmail().isBlank()) {
-            return PasswordResetRequestResponse.builder().message(GENERIC_REQUEST_MESSAGE).build();
-        }
-        if (demandeResetPasswordRepository.existsByUtilisateurIdAndStatut(
-                user.getId(), StatutDemandeResetPassword.EN_ATTENTE)) {
-            throw ApiException.conflict(ApiErrorCode.CONFLICT,
-                    "Une demande de réinitialisation est déjà en attente pour ce compte.");
-        }
+        return PasswordResetRequestResponse.builder().message(GENERIC_REQUEST_MESSAGE).build();
+    }
 
+    private void deposerDemande(Utilisateur user) {
         DemandeResetPassword demande = DemandeResetPassword.builder()
                 .utilisateur(user)
                 .email(user.getEmail().trim())
@@ -85,8 +86,6 @@ public class PasswordResetService {
         notifyAdminsNewRequest(demande, user);
         auditService.log(AuditAction.CREATE, "DemandeResetPassword", String.valueOf(demande.getId()),
                 Map.of("utilisateurId", user.getId(), "email", demande.getEmail()));
-
-        return PasswordResetRequestResponse.builder().message(GENERIC_REQUEST_MESSAGE).build();
     }
 
     @Transactional(readOnly = true)

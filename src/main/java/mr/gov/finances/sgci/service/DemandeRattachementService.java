@@ -73,6 +73,8 @@ public class DemandeRattachementService {
     /** Limite de la recherche publique d'entités : assez pour choisir, trop peu pour aspirer. */
     private static final int MAX_RESULTATS_PUBLICS = 20;
 
+    private static final long TAILLE_MAX_JUSTIFICATIF = 10L * 1024 * 1024;
+
     private final DemandeRattachementRepository repository;
     private final DocumentRequirementRepository requirementRepository;
     private final EntrepriseRepository entrepriseRepository;
@@ -86,6 +88,7 @@ public class DemandeRattachementService {
     private final NotificationService notificationService;
     private final EmailService emailService;
     private final AuditService auditService;
+    private final mr.gov.finances.sgci.service.archive.RattachementArchiveService rattachementArchiveService;
 
     // ── le dépôt, sans compte ──────────────────────────────────────────────────────────────────
 
@@ -146,10 +149,17 @@ public class DemandeRattachementService {
                     "Choisissez une entité existante, ou indiquez le nom de celle à créer");
         }
         assertDescriptifCoherentAvecLeType(request);
+        if (request.getTypeEntite() == TypeEntiteRattachement.ENTREPRISE && !renseigne(request.getEntiteNif())) {
+            throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                    "Le NIF de l'entreprise est obligatoire : c'est lui qui la relie à ses crédits d'impôt. "
+                            + "Une entreprise étrangère sans NIF est d'abord enregistrée par la Commission fiscale, "
+                            + "puis choisie dans la liste.");
+        }
         assertNifLibre(request.getTypeEntite(), request.getEntiteNif());
+        assertAutoriteNouvelle(request.getTypeEntite(), request.getEntiteNom());
         demande.setEntiteNom(request.getEntiteNom().trim());
         demande.setEntiteSigle(request.getEntiteSigle());
-        demande.setEntiteNif(request.getEntiteNif());
+        demande.setEntiteNif(renseigne(request.getEntiteNif()) ? request.getEntiteNif().trim() : null);
         demande.setEntiteAdresse(request.getEntiteAdresse());
         demande.setEntiteActivite(request.getEntiteActivite());
         demande.setEntiteMinistereTutelle(request.getEntiteMinistereTutelle());
@@ -166,13 +176,15 @@ public class DemandeRattachementService {
     private void attacherJustificatifs(DemandeRattachement demande, Map<String, MultipartFile> justificatifs) {
         Map<String, MultipartFile> fichiers = justificatifs != null ? justificatifs : Map.of();
 
+        // Tout se contrôle avant le premier envoi au stockage : une demande refusée n'y laisse rien.
+        controlerJustificatifs(fichiers);
+
         for (Map.Entry<String, MultipartFile> entry : fichiers.entrySet()) {
             MultipartFile file = entry.getValue();
             if (file == null || file.isEmpty()) {
                 continue;
             }
             String code = entry.getKey();
-            requirementValidator.validateUpload(ProcessusDocument.RATTACHEMENT_COMPTE, code, file);
             String chemin = minioService.uploadFile(file);
             demande.getDocuments().add(DocumentDemandeRattachement.builder()
                     .demandeRattachement(demande)
@@ -184,6 +196,14 @@ public class DemandeRattachementService {
                     .build());
         }
 
+        repository.save(demande);
+    }
+
+    /**
+     * Le dépôt est ouvert à tous : chaque fichier est borné en taille et son contenu doit être du type
+     * que son nom annonce.
+     */
+    private void controlerJustificatifs(Map<String, MultipartFile> fichiers) {
         List<String> manquantes = piecesObligatoires().stream()
                 .filter(code -> !fichiers.containsKey(code)
                         || fichiers.get(code) == null
@@ -193,7 +213,21 @@ public class DemandeRattachementService {
             throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
                     "Justificatif obligatoire manquant : " + String.join(", ", manquantes));
         }
-        repository.save(demande);
+        fichiers.forEach((code, file) -> {
+            if (file == null || file.isEmpty()) {
+                return;
+            }
+            if (file.getSize() > TAILLE_MAX_JUSTIFICATIF) {
+                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                        "Le fichier « " + file.getOriginalFilename() + " » dépasse 10 Mo");
+            }
+            requirementValidator.validateUpload(ProcessusDocument.RATTACHEMENT_COMPTE, code, file);
+            if (!SignatureFichier.reconnue(file)) {
+                throw ApiException.badRequest(ApiErrorCode.VALIDATION_FAILED,
+                        "Le fichier « " + file.getOriginalFilename() + " » n'est pas un document lisible "
+                                + "(PDF, image, Word ou Excel)");
+            }
+        });
     }
 
     private List<String> piecesObligatoires() {
@@ -362,10 +396,24 @@ public class DemandeRattachementService {
      * demande était acceptée, puis son approbation échouait sur un conflit technique (recette, R35).
      */
     private void assertNifLibre(TypeEntiteRattachement type, String nif) {
-        if (type == TypeEntiteRattachement.ENTREPRISE && renseigne(nif) && entrepriseRepository.existsByNif(nif.trim())) {
+        if (type == TypeEntiteRattachement.ENTREPRISE && entrepriseRepository.rechercherParNif(nif).isPresent()) {
             throw ApiException.conflict(ApiErrorCode.CONFLICT,
                     "Une entreprise portant ce NIF est déjà enregistrée : choisissez-la dans la liste des "
                             + "entreprises existantes au lieu d'en créer une nouvelle.");
+        }
+    }
+
+    /** Une autorité déjà enregistrée se choisit dans la liste : la recréer couperait ses marchés en deux. */
+    private void assertAutoriteNouvelle(TypeEntiteRattachement type, String nom) {
+        if (type != TypeEntiteRattachement.AUTORITE_CONTRACTANTE) {
+            return;
+        }
+        String cherche = AutoriteContractanteService.nomCompare(nom);
+        if (autoriteContractanteRepository.findAll().stream()
+                .anyMatch(a -> cherche.equals(AutoriteContractanteService.nomCompare(a.getNom())))) {
+            throw ApiException.conflict(ApiErrorCode.CONFLICT,
+                    "Une autorité contractante porte déjà ce nom : choisissez-la dans la liste des autorités "
+                            + "existantes au lieu d'en créer une nouvelle.");
         }
     }
 
@@ -430,8 +478,10 @@ public class DemandeRattachementService {
                     .adresse(demande.getEntiteAdresse())
                     .activite(demande.getEntiteActivite())
                     .build()));
+            rattachementArchiveService.rattacherParNif(demande.getEntreprise());
             return;
         }
+        assertAutoriteNouvelle(demande.getTypeEntite(), demande.getEntiteNom());
         demande.setAutoriteContractante(autoriteContractanteRepository.save(AutoriteContractante.builder()
                 .nom(demande.getEntiteNom())
                 .code(codeAutoriteDisponible(demande))
@@ -539,6 +589,15 @@ public class DemandeRattachementService {
                 payload);
     }
 
+    /** Crédits de l'ancienne application que l'approbation donnerait à cette entreprise, d'après son NIF. */
+    private int creditsReprisEnAttente(DemandeRattachement d) {
+        if (d.getStatut() != StatutDemandeRattachement.EN_ATTENTE || d.getTypeEntite() != TypeEntiteRattachement.ENTREPRISE) {
+            return 0;
+        }
+        return rattachementArchiveService.creditsEnAttente(d.getEntreprise() != null
+                ? d.getEntreprise().getNif() : d.getEntiteNif());
+    }
+
     private DemandeRattachementDto toDto(DemandeRattachement d) {
         Long entiteId = d.getEntreprise() != null ? d.getEntreprise().getId()
                 : d.getAutoriteContractante() != null ? d.getAutoriteContractante().getId() : null;
@@ -561,7 +620,8 @@ public class DemandeRattachementService {
                 .entiteSigle(d.getEntiteSigle())
                 .entiteNif(d.getEntiteNif())
                 .nifDejaEnregistre(d.porteUneEntiteNouvelle() && d.getTypeEntite() == TypeEntiteRattachement.ENTREPRISE
-                        && renseigne(d.getEntiteNif()) && entrepriseRepository.existsByNif(d.getEntiteNif().trim()))
+                        && entrepriseRepository.rechercherParNif(d.getEntiteNif()).isPresent())
+                .creditsReprisEnAttente(creditsReprisEnAttente(d))
                 .entiteAdresse(d.getEntiteAdresse())
                 .entiteActivite(d.getEntiteActivite())
                 .entiteMinistereTutelle(d.getEntiteMinistereTutelle())
